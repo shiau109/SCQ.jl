@@ -50,7 +50,7 @@ Approximation valid for transmon regime (Ej >> Ec).
 """
 function transmon_approx(Ej, Ec)
     ω_q = sqrt(8 * Ej * Ec) - Ec
-    α = Ec
+    α = -Ec
     return ω_q, α
 end
 

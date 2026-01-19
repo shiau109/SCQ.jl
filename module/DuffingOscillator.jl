@@ -41,7 +41,7 @@ function build_duffing_hamiltonian(ω_q, α, n_levels)
     
     # Term 2: Anharmonic part (Kerr nonlinearity)
     # We use a^dagger * a^dagger * a * a
-    H_anharmonic = -0.5 * α * ( a' * a' * a * a )
+    H_anharmonic = +0.5 * α * ( a' * a' * a * a )
     H = H_harmonic + H_anharmonic
     return H, a
 end
