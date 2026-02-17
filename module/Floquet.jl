@@ -203,7 +203,7 @@ function track_eigenvalues(H_system, n_charge_op, omega_d, amp_d_list, M_floquet
                 end
                 
                 new_state_indices[k] = best_idx
-                eigenvals_matrix[idx_amp, k] = λ_driving[best_idx]
+                eigenvals_matrix[idx_amp, k] = real.(λ_driving[best_idx])
             end
             
             current_state_indices = new_state_indices
