@@ -31,7 +31,17 @@ end
 Returns the bare Transmon Hamiltonian: 4Ec(n - ng)^2 - Ej*cos(phi)
 
 """
-function build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut)
+function build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut, n_energy_cut=nothing)
+
+    if n_energy_cut === nothing
+        H, n_charge, cos_phi = transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
+    else 
+        H, n_charge, cos_phi = transmon_energy_basis(Ec, Ej, ng, n_charge_cut, n_energy_cut)
+    end
+    return H, n_charge, cos_phi
+end
+
+function transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
 
     n_charge, cos_phi = build_transmon_ops(n_charge_cut)
     
@@ -40,6 +50,24 @@ function build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut)
     It = qeye(size(n_charge, 1))
     H = 4 * Ec * (n_charge - ng * It)^2 - Ej * cos_phi
     return H, n_charge, cos_phi
+end
+
+
+function transmon_energy_basis( Ec, Ej, ng, n_charge_cut, n_energy_cut )
+    # Reuse your existing function
+    H_charge, n_charge_op, cos_phi_op = transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
+    λ_chargebasis, ψ_chargebasis, U_chargebasis = eigenstates(H_charge)
+    
+    # Truncate
+    H_energybasis = Qobj(diagm(λ_chargebasis[1:n_energy_cut]))
+    U_trunc = U_chargebasis[:, 1:n_energy_cut]
+    
+    # Transform operators to energy basis
+    # n_charge_new = U' * n * U
+    n_charge_energybasis = Qobj(U_trunc' * n_charge_op.data * U_trunc)
+    cos_phi_energybasis = Qobj(U_trunc' * cos_phi_op.data * U_trunc)
+    
+    return H_energybasis, n_charge_energybasis, cos_phi_energybasis
 end
 
 """

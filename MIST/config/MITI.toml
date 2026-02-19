@@ -1,0 +1,28 @@
+# Transmon Simulation Configuration  
+# High-frequency drive scenario with stronger coupling
+
+[physical_params]
+# Physical parameters of the transmon
+Ec = 0.22           # Charging energy (GHz)
+Ej = 24.2          # Josephson energy (GHz)  
+ng = 0.0                # Different gate charge
+g = 0.12               # Qubit Resonator coupling (GHz)
+omega_d = 7.5       # Higher drive frequency
+kappa = 0.00795             # resonator decay rate (1/ns)
+
+[simulation_params]
+# Numerical simulation parameters
+n_charge_cut = 25       # Larger charge basis for stronger drive
+n_energy_cut = 15       # More energy states
+M_floquet = 15          # More Floquet harmonics
+
+[time_params]
+# Time evolution and pulse parameters
+stop_time = 200         # Shorter time for faster evolution
+period_multiplier = 10  # Fewer time steps per period
+
+[sweep_params]
+# Parameter sweep settings
+init_state = 0          # prepared in gound state
+amp_max = 3.2      # amplitude range
+d_amp = 0.01      # Fewer points for faster computation

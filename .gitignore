@@ -1,0 +1,22 @@
+# Ignore all HDF5 data files
+*.h5
+
+# Ignore Julia backup files
+*.jls
+
+# Ignore temporary files
+*.tmp
+*.temp
+
+# Ignore Julia compiled files
+*.ji
+
+# Ignore VS Code settings (optional)
+.vscode/
+
+# Ignore Jupyter notebook checkpoints
+.ipynb_checkpoints/
+
+# Ignore OS generated files
+.DS_Store
+Thumbs.db

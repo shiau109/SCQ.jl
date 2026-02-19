@@ -1,119 +1,135 @@
 using QuantumToolbox, SparseArrays, LinearAlgebra
 
+# ==============================================================================
+# 1. CORE MATH & PHYSICS TOOLS
+# ==============================================================================
+
 function floquet_frame_operator(phase, dim)
-    phase_list  = [exp(1im * (k-1) * phase ) for k in 1:dim]
+    # Returns U = exp(i * phase * N)
+    # Using a diagonal operator is much faster than matrix exponentiation
+    phase_list = [exp(1im * (k-1) * phase) for k in 1:dim]
     return Qobj(Diagonal(phase_list))
 end
 
-function rotate_state(psi_lab, phase)
-    dim = size(psi_lab, 1)
-    U_rot = floquet_frame_operator(phase, dim)
-    return U_rot * psi_lab
+function rotate_state_vec(psi_vec::Vector, phase, dim)
+    # Optimized: Rotates a raw vector without creating Qobj overhead
+    # |ψ_rot> = U |ψ_lab>
+    # Since U is diagonal, this is just element-wise multiplication
+    phases = [exp(1im * (k-1) * phase) for k in 1:dim]
+    return psi_vec .* phases
 end
 
-function get_RWA_dressed_states(H_lab_static, H_lab_drive, drive_coeff, omega_d; vecs_prev=nothing)
-    
-    # 1. Build Hamiltonian
-    dim = size(H_lab_static, 1)
-    N_level_op_data = Diagonal(ComplexF64.(0:dim-1))
-    
-    H_rot_data = H_lab_static.data - omega_d * N_level_op_data + 
-                 (0.5 * drive_coeff) * H_lab_drive.data
+# ==============================================================================
+# 2. DRESSED STATE SOLVER (Low Level)
+# ==============================================================================
 
-    # 2. Diagonalize (Returns states sorted by ENERGY)
-    vals, vecs = eigen(Matrix(H_rot_data))
+function get_RWA_dressed_states(H_static_data, H_drive_data, drive_val, omega_d, vecs_prev)
+    """
+    Calculates instantaneous eigenstates of the Rotating Frame Hamiltonian.
+    Includes 'Adiabatic Tracking' to prevent label swapping/jumps.
+    """
+    dim = size(H_static_data, 1)
     
-    # --- 3. SORTING ALGORITHM ---
+    # 1. Build Instantaneous Hamiltonian (in RWA)
+    # H_rot = (H_static - w*N) + A(t)/2 * H_drive
+    # We assume H_static_data is already shifted by -w*N (passed in pre-calculated) for speed
+    H_inst = H_static_data + (0.5 * drive_val) * H_drive_data
+    
+    # 2. Diagonalize (Returns states sorted by ENERGY)
+    vals, vecs = eigen(H_inst) # Using LinearAlgebra.eigen on Matrix data
+    
+    # 3. SORTING ALGORITHM (Adiabatic Tracking)
     p = zeros(Int, dim)
     
     if vecs_prev === nothing
-        # MODE A: First Step -> Sort by BARE BASIS (Identity)
-        # This initializes the labels correctly at t=0
+        # MODE A: First Step -> Sort by BARE BASIS
+        # Find which eigenstate looks most like |0>, |1>, etc.
         for k in 1:dim
             p[k] = argmax(abs.(vecs[k, :]))
         end
     else
-        # MODE B: Tracking -> Sort by PREVIOUS VECTORS
-        # For each old state k, find the new state j that is closest to it
-        
-        # Calculate overlap matrix |<new_j | old_k>|
-        # rows = new states, cols = old states
+        # MODE B: Tracking -> Sort by OVERLAP with PREVIOUS STEP
+        # For each old state k, find new state j that matches it best
         overlaps = abs.(vecs' * vecs_prev)
-        
         for k in 1:dim
-            # Find the new vector (row index) that matches old vector k (col index)
             p[k] = argmax(overlaps[:, k])
         end
     end
     
-    # Apply sorting
-    vecs_sorted = vecs[:, p]
-    
-    # Return Matrix (easier for tracking) or convert to Qobj if needed
-    return vecs_sorted
+    # Return sorted matrix
+    return vecs[:, p]
 end
 
-function get_coeff_RWA_dressed_states(psi_lab, H_lab_static, H_lab_drive, drive_coeff, omega_d, t)
-    phase = omega_d * t
+# ==============================================================================
+# 3. TRAJECTORY ANALYZER (High Level)
+# ==============================================================================
+
+function analyze_adiabatic_evolution(sol, H_static, H_drive, params, amp_func)
+    """
+    Takes a simulation result (sol) and reconstructs the Dressed State Populations
+    using adiabatic tracking to ensure smooth lines (no jumps).
+    """
+    n_steps = length(sol.states) 
+    t_list = sol.times[1:n_steps] # Truncate time list to match states
+
+    dim = size(H_static, 1)
     
-    # A. Rotate Lab State
-    psi_rot = rotate_state(psi_lab, phase)
-
-    # B. Get SORTED Dressed States
-    # Now phi_rot[1] is always "Ground-like", phi_rot[2] is "Excited-like"
-    phi_rot = get_RWA_dressed_states(H_lab_static, H_lab_drive, drive_coeff, omega_d)
-
-    # C. Project
-    dressed_coeff = zeros(ComplexF64, length(phi_rot))
-    for k in 1:length(phi_rot)
-        dressed_coeff[k] = dot(phi_rot[k], psi_rot)
+    # Pre-calculate the static part of rotating frame Hamiltonian: (H_lab - w*N)
+    # This saves us from subtracting diagonal matrices 10,000 times
+    vals_static = diag(H_static.data) # Assuming H_static is diagonal
+    N_diag = 0:dim-1
+    H_rot_static_data = Diagonal(vals_static .- (params.omega_d .* N_diag))
+    
+    # Pre-calculate RWA Drive (Masking counter-rotating terms)
+    # Keep only |j-k| = 1
+    n_dense = Matrix(H_drive.data)
+    mask = [abs(r-c) == 1 ? 1.0 : 0.0 for r in 1:dim, c in 1:dim]
+    H_drive_rwa_data = n_dense .* mask
+    
+    # Storage
+    pop_dressed = zeros(Float64, n_steps, dim)
+    vecs_prev = nothing
+    
+    for i in 1:n_steps
+        t = t_list[i]
+        
+        # 1. Get Drive Amplitude at this time
+        val = amp_func(params, t)
+        
+        # 2. Get Sorted Dressed States
+        vecs_curr = get_RWA_dressed_states(H_rot_static_data, H_drive_rwa_data, val, params.omega_d, vecs_prev)
+        
+        # 3. Rotate State (Lab -> Rotating Frame)
+        psi_lab_vec = sol.states[i].data
+        phase = params.omega_d * t
+        psi_rot_vec = rotate_state_vec(psi_lab_vec, phase, dim)
+        
+        # 4. Project
+        for k in 1:dim
+            # Dot product: DressedState_k' * State_Rot
+            pop_dressed[i, k] = abs2(dot(vecs_curr[:, k], psi_rot_vec))
+        end
+        
+        # 5. Update History
+        vecs_prev = vecs_curr
     end
     
-    return dressed_coeff
+    return pop_dressed
 end
 
+# ==============================================================================
+# 4. SIMULATION HELPERS
+# ==============================================================================
 
-function transmon_energy_basis(Ec, Ej, ng, n_charge_cut, n_energy_cut)
-    H_charge_basis, n_charge_charge_basis, cos_phi_charge_basis = build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut)
-    λ_charge_basis, ψ_charge_basis, U_charge_basis = eigenstates(H_charge_basis)
 
+function run_simulation_step(H_static, H_drive, initial_state, t_list, params, amp_func)
+    # Define time-dependent coeff
+    coeff(p, t) = amp_func(p, t) * cos(p.omega_d * t)
     
-    H_energybasis = Qobj(diagm(λ_charge_basis[1:n_energy_cut]))
-    # For a diagonal matrix, eigenstates are standard basis vectors
-
-    U_trunc = U_charge_basis[:, 1:n_energy_cut]
-    n_charge_energybasis = Qobj(U_trunc' * n_charge_charge_basis.data * U_trunc)
-    cos_phi_energybasis = Qobj(U_trunc' * cos_phi_charge_basis.data * U_trunc)
-
-    n_charge = n_charge_energybasis
-
-    return H_energybasis, n_charge, cos_phi_energybasis
-end
-
-
-function get_sol_driving(H_energybasis, n_charge_energybasis, initial_state, td_params, time_stop)
-
-    T_period = 2π / td_params.omega_d
-    t_list = range(1, step=T_period*10, stop=time_stop)
-
-
-    H_static = H_energybasis
-
-    H_drive = n_charge_energybasis*1.0 # Ensure it's a Qobj with correct type
-
-
-    amp_func(p, t) = p.A * (1 - exp(-p.kappa * t / 2)) 
-
-    # Time-dependent coefficient function
-    coeff_func(p, t) = amp_func(p, t) *cos(p.omega_d * t)
-
-    # Create time-dependent Hamiltonian in QuantumToolbox.jl format using tuple syntax
-    # H(t) = H_static + coeff_func(t) * H_drive
-    H_time_dep = QobjEvo(H_drive, coeff_func)
-
-
-    # Solve time-dependent Schrödinger equation for ground state initial condition
-    println("\n=== Solving for ground state initial condition ===")
-    sol = sesolve(H_static+H_time_dep, initial_state, t_list; params=td_params)
+    H_td = QobjEvo(H_drive, coeff)
+    
+    # Solve
+    # We pass 'params' here so the solver passes it to 'coeff'
+    sol = sesolve(H_static + H_td, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
     return sol
-end 
+end
