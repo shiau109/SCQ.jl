@@ -4,12 +4,6 @@ using QuantumToolbox, SparseArrays, LinearAlgebra
 # 1. CORE MATH & PHYSICS TOOLS
 # ==============================================================================
 
-function floquet_frame_operator(phase, dim)
-    # Returns U = exp(i * phase * N)
-    # Using a diagonal operator is much faster than matrix exponentiation
-    phase_list = [exp(1im * (k-1) * phase) for k in 1:dim]
-    return Qobj(Diagonal(phase_list))
-end
 
 function rotate_state_vec(psi_vec::Vector, phase, dim)
     # Optimized: Rotates a raw vector without creating Qobj overhead
@@ -19,11 +13,19 @@ function rotate_state_vec(psi_vec::Vector, phase, dim)
     return psi_vec .* phases
 end
 
+function lab_to_driving_frame(H_static, omega_d)
+    vals_static = diag(H_static.data) # Assuming H_static is diagonal
+    dim = size(H_static,1)
+    N_diag = 0:dim-1
+    H_rot_static_data = Diagonal(vals_static .- (omega_d .* N_diag))
+    
+    return H_rot_static_data
+end
 # ==============================================================================
 # 2. DRESSED STATE SOLVER (Low Level)
 # ==============================================================================
 
-function get_RWA_dressed_states(H_static_data, H_drive_data, drive_val, omega_d, vecs_prev)
+function get_RWA_dressed_states(H_static_data, H_drive_data, drive_val, vecs_prev)
     """
     Calculates instantaneous eigenstates of the Rotating Frame Hamiltonian.
     Includes 'Adiabatic Tracking' to prevent label swapping/jumps.
@@ -73,18 +75,14 @@ function analyze_adiabatic_evolution(sol, H_static, H_drive, params, amp_func)
     t_list = sol.times[1:n_steps] # Truncate time list to match states
 
     dim = size(H_static, 1)
-    
+    omega_d = params.omega_d
     # Pre-calculate the static part of rotating frame Hamiltonian: (H_lab - w*N)
     # This saves us from subtracting diagonal matrices 10,000 times
-    vals_static = diag(H_static.data) # Assuming H_static is diagonal
-    N_diag = 0:dim-1
-    H_rot_static_data = Diagonal(vals_static .- (params.omega_d .* N_diag))
+    H_rot_static_data = lab_to_driving_frame(H_static, omega_d)
     
     # Pre-calculate RWA Drive (Masking counter-rotating terms)
     # Keep only |j-k| = 1
-    n_dense = Matrix(H_drive.data)
-    mask = [abs(r-c) == 1 ? 1.0 : 0.0 for r in 1:dim, c in 1:dim]
-    H_drive_rwa_data = n_dense .* mask
+    H_rwa_drive_data = get_diagonal_elements(H_drive,1)
     
     # Storage
     pop_dressed = zeros(Float64, n_steps, dim)
@@ -97,11 +95,11 @@ function analyze_adiabatic_evolution(sol, H_static, H_drive, params, amp_func)
         val = amp_func(params, t)
         
         # 2. Get Sorted Dressed States
-        vecs_curr = get_RWA_dressed_states(H_rot_static_data, H_drive_rwa_data, val, params.omega_d, vecs_prev)
+        vecs_curr = get_RWA_dressed_states(H_rot_static_data, H_rwa_drive_data, val, vecs_prev)
         
         # 3. Rotate State (Lab -> Rotating Frame)
         psi_lab_vec = sol.states[i].data
-        phase = params.omega_d * t
+        phase = omega_d * t
         psi_rot_vec = rotate_state_vec(psi_lab_vec, phase, dim)
         
         # 4. Project
@@ -122,14 +120,29 @@ end
 # ==============================================================================
 
 
-function run_simulation_step(H_static, H_drive, initial_state, t_list, params, amp_func)
+function lab_frame_simulation(H_static, H_drive, initial_state, t_list, params, amp_func)
     # Define time-dependent coeff
     coeff(p, t) = amp_func(p, t) * cos(p.omega_d * t)
     
-    H_td = QobjEvo(H_drive, coeff)
+    H_driving = QobjEvo(H_drive, coeff)
     
     # Solve
     # We pass 'params' here so the solver passes it to 'coeff'
-    sol = sesolve(H_static + H_td, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
+    sol = sesolve(H_static + H_driving, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
+    return sol
+end
+
+function rwa_simulation(H_static, H_drive, initial_state, t_list, params, amp_func)
+    # Assume input in lab frame
+    # Define time-dependent coeff
+    coeff(p, t) = amp_func(p, t)
+    H_rwa_couple = get_diagonal_elements(H_drive,1)
+    omega_d = params.omega_d
+    H_rot_static_data  = lab_to_driving_frame(H_static, omega_d)
+    H_rwa_driving = QobjEvo(H_rwa_couple, coeff)
+    
+    # Solve
+    # We pass 'params' here so the solver passes it to 'coeff'
+    sol = sesolve(H_rot_static_data + H_rwa_driving, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
     return sol
 end
