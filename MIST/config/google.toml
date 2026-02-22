@@ -7,22 +7,26 @@ Ec = 0.195           # Charging energy (GHz)
 Ej = 23.55          # Josephson energy (GHz)  
 ng = 0.2                # Different gate charge
 g = 0.13               # Qubit Resonator coupling (GHz)
+kappa = 0.007234             # resonator decay rate (1/ns/2pi or GHz)
+omega_r = 4.75       # Higher drive frequency
 omega_d = 4.75       # Higher drive frequency
-kappa = 0.0454545             # resonator decay rate (1/ns)
 
 [simulation_params]
 # Numerical simulation parameters
 n_charge_cut = 25       # Larger charge basis for stronger drive
 n_energy_cut = 15       # More energy states
-M_floquet = 15          # More Floquet harmonics
+photon_max = 40        # number max_coeff = sqrt(photon_max)*2g
 
 [time_params]
 # Time evolution and pulse parameters
-stop_time = 50         # Shorter time for faster evolution
-period_multiplier = 1  # Fewer time steps per period
+stop_time = 100         # Shorter time for faster evolution
+period_multiplier = 1   # Fewer time steps per period
 
-[sweep_params]
-# Parameter sweep settings
-init_state = 0          # prepared in gound state
-amp_max = 2.5      # amplitude range
-d_amp = 0.01      # Fewer points for faster computation
+[Floquet_param]
+M_floquet = 15          # More Floquet harmonics
+coeff_step = 0.010      # MHz
+
+
+
+
+

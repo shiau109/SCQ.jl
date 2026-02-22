@@ -12,7 +12,7 @@ kappa_inv = 1000        # Slow decay
 
 [simulation_params]
 # Minimal simulation parameters for speed
-n_charge_cut = 15       # Smaller charge basis
+n_charge_cut = 15      # Smaller charge basis
 n_energy_cut = 5        # Fewer energy states  
 M_floquet = 10          # Fewer Floquet harmonics
 
