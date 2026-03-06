@@ -6,7 +6,6 @@ module MISTSemiclassical
         g::Float64 = 0.1
         omega_d::Float64 = 6.0
         omega_r::Float64 = 6.0
-        kappa::Float64 = 0.05
         photon_max::Float64 = 1000
     end
 
@@ -200,45 +199,6 @@ module MISTSemiclassical
         return (A_q/(2*g))^2
     end
 
-
-    function photon_to_resonator_drive_amp(n_photon, kappa)
-        # Convert photon number to drive amplitude for resonator
-        return sqrt(n_photon) * kappa / 2
-    end
-
-    function resonator_drive_amp_to_photon(A_r::Float64, kappa::Float64)
-        # Convert drive amplitude for resonator to photon number
-        return (2 * A_r / kappa)^2
-    end
-
-    """
-        amp_func(config::Configuration, a_max::Float64, t::Float64)
-
-    Amplitude function with exponential ramp-up.
-
-    # Arguments
-    - `config`: Configuration struct containing physical parameters
-    - `a_max`: Maximum amplitude
-    - `t`: Time
-    """
-    function amp_func(config::Configuration, a_max::Float64, t::Float64)     
-        return a_max * (1 - exp(-config.physical.kappa * t / 2)) 
-    end
-
-    """
-        coherent_resonator_field(p, t::Float64)
-
-    Calculate coherent resonator field evolution.
-
-    # Arguments
-    - `p`: Parameter object containing physical parameters
-    - `t`: Time
-    """
-    function coherent_resonator_field(p, t::Float64)
-        Delta = p.omega_r - p.omega_d
-        Gamma = (p.kappa / 2.0) + (im * Delta)
-        alpha_ss = (-im * p.a_max) / Gamma
-        return alpha_ss + (p.a_0 - alpha_ss) * exp(-Gamma * t)
-    end
+  
 
 end

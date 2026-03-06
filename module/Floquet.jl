@@ -10,13 +10,12 @@ module Floquet
 
     # Define what a MISTSemiclassical needs, with sensible defaults
     Base.@kwdef struct FloquetSimParams
-        M_floquet::Int = 0.1
+        M_floquet::Int = 5
     end
 
 
 
-    function build_floquet_hamiltonian(H_cpb, n_charge, omega_d, amp_d, M_floquet; verbose=false)
-        """
+function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim::FloquetSimParams; verbose=false)        """
         Build Floquet Hamiltonian using systematic Kronecker product approach
         
         Parameters:
@@ -36,11 +35,11 @@ module Floquet
         verbose && println("Number of Floquet replicas: ", I_dim)
         
         # Step 1: Create 1D array from -M_floquet to M_floquet
-        floquet_indices = collect(-M_floquet:M_floquet)
+        floquet_indices = collect(-sim.M_floquet:sim.M_floquet)
         verbose && println("Floquet indices: ", floquet_indices)
         
         # Step 2: Times the 1D array by omega_d
-        floquet_energies = floquet_indices * omega_d
+        floquet_energies = floquet_indices * phys.omega_d
         verbose && println("Floquet energies: ", floquet_energies ./ (2π), " GHz")
         
         # Step 3: Make this 1D array into a diagonal matrix FS
@@ -61,7 +60,7 @@ module Floquet
         # Step 6: Add coupling between Floquet replicas (drive term)
         coupling_matrix = diagm(1 => ones(I_dim-1),   # Super-diagonal: a_i,i+1 = 1
                                 -1 => ones(I_dim-1))   # Sub-diagonal: a_i+1,i = 1
-        floquet_n_charge = Qobj(coupling_matrix) * amp_d/2
+        floquet_n_charge = Qobj(coupling_matrix) * phys.amp_d/2
         n_charge_full = tensor(floquet_n_charge, n_charge)
         
         # Step 7: Sum all terms

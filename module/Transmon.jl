@@ -44,12 +44,11 @@ module Transmon
     Returns the bare Transmon Hamiltonian: 4Ec(n - ng)^2 - Ej*cos(phi)
 
     """
-    function build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut, n_energy_cut=nothing)
-
-        if n_energy_cut === nothing
-            H, n_charge, cos_phi = transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
+    function build_transmon_hamiltonian(phys::TransmonPhyParams, sim::TransmonSimParams)
+        if sim.n_energy_cut === nothing
+            H, n_charge, cos_phi = transmon_charge_basis(phys.Ec, phys.Ej, phys.ng, sim.n_charge_cut)
         else 
-            H, n_charge, cos_phi = transmon_energy_basis(Ec, Ej, ng, n_charge_cut, n_energy_cut)
+            H, n_charge, cos_phi = transmon_energy_basis(phys.Ec, phys.Ej, phys.ng, sim.n_charge_cut, sim.n_energy_cut)
         end
         return H, n_charge, cos_phi
     end
