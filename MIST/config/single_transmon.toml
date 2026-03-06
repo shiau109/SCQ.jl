@@ -1,0 +1,32 @@
+# Transmon Simulation Configuration
+# Default parameter set for superconducting transmon simulations
+
+[physical_params]
+# Physical parameters of the transmon
+Ec = 0.2020           # Charging energy (GHz)
+Ej = 6.721          # Josephson energy (GHz)  
+ng = 0.2                # Different gate charge
+g = 0.0235               # Qubit Resonator coupling (GHz)
+kappa = 0.0006             # resonator decay rate (1/ns/2pi or GHz)
+omega_r = 4.91235       # Higher drive frequency
+omega_d = 4.91225       # Higher drive frequency
+
+[simulation_params]
+# Numerical simulation parameters
+n_charge_cut = 30       # Larger charge basis for stronger drive
+n_energy_cut = 2       # More energy states
+photon_max = 1000        # number max_coeff = sqrt(photon_max)*2g
+
+
+
+
+
+
+
+
+
+
+
+
+
+

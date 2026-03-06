@@ -1,6 +1,8 @@
 
 using TOML
 
+using Transmon           # Bring in the structs
+
 """
     PhysicalParameters
 
@@ -212,7 +214,22 @@ function coherent_resonator_field(p, t::Float64)
     return alpha_ss + (p.a_0 - alpha_ss) * exp(-Gamma * t)
 end
 
-
+function load_transmon_params(filepath::String)
+    dict = TOML.parsefile(filepath)
+    
+    # If the block is missing entirely, return defaults
+    if !haskey(dict, "physical_params")
+        return TransmonParams()
+    end
+    
+    p = dict["physical_params"]
+    kwargs = Dict{Symbol, Any}()
+    haskey(p, "Ec") && (kwargs[:Ec] = p["Ec"])
+    haskey(p, "Ej") && (kwargs[:Ej] = p["Ej"])
+    haskey(p, "ng") && (kwargs[:ng] = p["ng"])
+    
+    return TransmonParams(; kwargs...)
+end
 
 # Convenience accessor functions for easier parameter access
 """
