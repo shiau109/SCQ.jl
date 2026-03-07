@@ -1,282 +1,191 @@
+module SimulationConfig
 
 using TOML
 
-using Transmon           # Bring in the structs
+export load_config, print_config, list_configs
+
+# ═══════════════════════════════════════════════════════════════════════
+# TOML → NamedTuple config
+# ═══════════════════════════════════════════════════════════════════════
 
 """
-    PhysicalParameters
+    load_config(filepath::String) → NamedTuple
 
-Structure containing physical parameters of the transmon system.
-All frequency parameters are converted to radians (multiplied by 2π).
+Load a TOML configuration file and return a NamedTuple whose fields mirror
+the TOML `[sections]`.  This module has **zero** dependencies on physics
+modules — it only parses TOML and converts units.
+
+**Unit convention**
+- TOML values: frequencies / energies in **GHz**, times in **ns**.
+- All frequency / energy fields are multiplied by **2π** to give angular
+  frequency (rad · GHz ≡ rad / ns).
+- Dimensionless quantities (`ng`, `photon_max`) and integers are unchanged.
+- Sections **absent** from the TOML file are stored as `nothing`.
+
+**Converting to physics structs (in notebook code):**
+```julia
+cfg = load_config("config/APS.toml")
+params = TransmonPhyParams(; cfg.transmon...)
+sim    = TransmonSimParams(; cfg.transmon_sim...)
+res    = ResonatorPhyParams(; cfg.resonator...)
+```
 """
-struct PhysicalParameters
-    Ec::Float64           # Charging energy (rad/s)
-    Ej::Float64           # Josephson energy (rad/s)
-    ng::Float64           # Gate charge
-    g::Float64            # Qubit-resonator coupling (rad/s)
-    omega_d::Float64      # Drive frequency (rad/s)
-    omega_r::Float64      # Resonator frequency (rad/s)
-    kappa::Float64        # Resonator decay rate (rad/s)
-end
+function load_config(filepath::String)
+    d = TOML.parsefile(filepath)
 
-"""
-    SimulationParameters
-
-Structure containing numerical simulation parameters.
-"""
-struct SimulationParameters
-    n_charge_cut::Int                    # Charge basis cutoff
-    n_energy_cut::Union{Int, Nothing}    # Energy basis cutoff
-    photon_max::Int                      # Maximum photon number
-end
-
-"""
-    FloquetParameters
-
-Structure containing Floquet method parameters.
-"""
-struct FloquetParameters
-    M_floquet::Int        # Number of Floquet harmonics
-
-    coeff_step::Float64   # Coefficient step size (GHz)
-end
-
-"""
-    TimeParameters
-
-Structure containing time evolution parameters.
-"""
-struct TimeParameters
-    stop_time::Float64        # Simulation stop time
-    period_multiplier::Float64 # Time steps per period multiplier
-end
-
-"""
-    Configuration
-
-Main configuration structure containing all parameter groups.
-"""
-struct Configuration
-    physical::PhysicalParameters
-    simulation::SimulationParameters
-    floquet::FloquetParameters
-    time::TimeParameters
-end
-
-"""
-    load_config(config_file::String)
-
-Load simulation parameters from a TOML configuration file.
-Automatically converts frequency parameters from GHz to angular frequency (rad/s).
-
-# Arguments
-- `config_file`: Path to the TOML configuration file
-
-# Returns
-- `Configuration`: Struct containing all parameter groups
-"""
-function load_config(config_file::String)
-    config = TOML.parsefile(config_file)
-    
-    # Extract sections
-    phys = config["physical_params"]
-    sim = config["simulation_params"] 
-    floquet = config["Floquet_param"]
-    time = config["time_params"]
-    
-    # Create PhysicalParameters (convert frequencies from GHz to angular frequency)
-    physical_params = PhysicalParameters(
-        phys["Ec"] * 2π,         # Charging energy
-        phys["Ej"] * 2π,         # Josephson energy
-        phys["ng"],              # Gate charge
-        phys["g"] * 2π,          # Coupling strength
-        phys["omega_d"] * 2π,    # Drive frequency
-        phys["omega_r"] * 2π,    # Resonator frequency
-        phys["kappa"] * 2π       # Decay rate
+    # ── [transmon] (always present — uses defaults if missing) ─────
+    sec = get(d, "transmon", Dict())
+    transmon = (
+        Ec = get(sec, "Ec", 0.202) * 2π,
+        Ej = get(sec, "Ej", 6.721) * 2π,
+        ng = get(sec, "ng", 0.0),
     )
-    
-    # Handle n_energy_cut (can be nothing)
-    n_energy_cut = sim["n_energy_cut"]
-    if n_energy_cut == "nothing" || n_energy_cut == nothing
-        n_energy_cut = nothing
+
+    # ── [transmon_sim] (always present — uses defaults if missing) ─
+    sec = get(d, "transmon_sim", Dict())
+    ne  = get(sec, "n_energy_cut", 10)
+    ne  = (ne === nothing || ne == "nothing") ? nothing : Int(ne)
+    transmon_sim = (
+        n_charge_cut = get(sec, "n_charge_cut", 20),
+        n_energy_cut = ne,
+    )
+
+    # ── [resonator] (optional) ─────────────────────────────────────
+    resonator = if haskey(d, "resonator")
+        sec = d["resonator"]
+        (
+            omega_r = get(sec, "omega_r", 6.0) * 2π,
+            kappa_c = get(sec, "kappa_c", 0.0) * 2π,
+            g       = get(sec, "g", 0.0) * 2π,
+        )
     else
-        n_energy_cut = Int(n_energy_cut)
+        nothing
     end
-    
-    # Create SimulationParameters
-    simulation_params = SimulationParameters(
-        sim["n_charge_cut"],     # Charge basis cutoff
-        n_energy_cut,            # Energy basis cutoff
-        sim["photon_max"]    # Maximum photon number
+
+    # ── [drive] (optional) ─────────────────────────────────────────
+    drive = if haskey(d, "drive")
+        sec = d["drive"]
+        (
+            omega_d   = get(sec, "omega_d", 6.0) * 2π,
+            amplitude = get(sec, "amplitude", 0.0) * 2π,
+        )
+    else
+        nothing
+    end
+
+    # ── [mist] (optional) ──────────────────────────────────────────
+    mist = if haskey(d, "mist")
+        sec = d["mist"]
+        (
+            photon_max = Float64(get(sec, "photon_max", 1000)),
+        )
+    else
+        nothing
+    end
+
+    # ── [floquet] (optional) ───────────────────────────────────────
+    floquet = if haskey(d, "floquet")
+        sec = d["floquet"]
+        (
+            M_floquet  = get(sec, "M_floquet", 5),
+            coeff_step = get(sec, "coeff_step", 0.0) * 2π,
+        )
+    else
+        nothing
+    end
+
+    # ── [time] (optional) ──────────────────────────────────────────
+    time = if haskey(d, "time")
+        sec = d["time"]
+        (
+            stop_time         = Float64(get(sec, "stop_time", 1000)),
+            period_multiplier = Float64(get(sec, "period_multiplier", 50)),
+        )
+    else
+        nothing
+    end
+
+    return (;
+        transmon, transmon_sim, resonator, drive,
+        mist, floquet, time,
     )
-    
-    # Create FloquetParameters
-    floquet_params = FloquetParameters(
-        floquet["M_floquet"],    # Number of Floquet harmonics
-        floquet["coeff_step"]* 2π     # Coefficient step size
-    )
-    
-    # Create TimeParameters
-    time_params = TimeParameters(
-        time["stop_time"],           # Simulation stop time
-        time["period_multiplier"]    # Period multiplier
-    )
-    
-    return Configuration(physical_params, simulation_params, floquet_params, time_params)
 end
 
-"""
-    list_configs(config_dir::String = "config")
+# ═══════════════════════════════════════════════════════════════════════
+# Utilities
+# ═══════════════════════════════════════════════════════════════════════
 
-List all available TOML configuration files in the config directory.
+"""
+    list_configs(dir = "config") → Vector{String}
+
+List all `.toml` files in a directory.
 """
 function list_configs(config_dir::String = "config")
     if !isdir(config_dir)
-        println("Config directory '$config_dir' does not exist")
+        println("Directory '$config_dir' not found.")
         return String[]
     end
-    
-    toml_files = filter(f -> endswith(f, ".toml"), readdir(config_dir))
-    if isempty(toml_files)
-        println("No TOML config files found in '$config_dir'")
-        return String[]
+    files = filter(f -> endswith(f, ".toml"), readdir(config_dir))
+    if isempty(files)
+        println("No .toml files in '$config_dir'.")
+    else
+        println("Available configs:")
+        for (i, f) in enumerate(files)
+            println("  $i. $f")
+        end
     end
-    
-    println("Available configuration files:")
-    for (i, file) in enumerate(toml_files)
-        println("  $i. $file")
+    return files
+end
+
+"""
+    print_config(cfg)
+
+Pretty-print configuration NamedTuple, converting angular frequencies back to GHz.
+"""
+function print_config(cfg)
+    println("══════════════════ SimConfig ══════════════════")
+
+    println("[transmon]")
+    println("  Ec       = $(cfg.transmon.Ec / 2π) GHz")
+    println("  Ej       = $(cfg.transmon.Ej / 2π) GHz")
+    println("  Ej/Ec    = $(round(cfg.transmon.Ej / cfg.transmon.Ec, digits=2))")
+    println("  ng       = $(cfg.transmon.ng)")
+
+    println("[transmon_sim]")
+    println("  n_charge_cut = $(cfg.transmon_sim.n_charge_cut)")
+    println("  n_energy_cut = $(cfg.transmon_sim.n_energy_cut)")
+
+    if cfg.resonator !== nothing
+        println("[resonator]")
+        println("  ω_r      = $(cfg.resonator.omega_r / 2π) GHz")
+        println("  κ_c      = $(cfg.resonator.kappa_c / 2π) GHz")
+        println("  g        = $(cfg.resonator.g / 2π) GHz")
     end
-    
-    return toml_files
-end
 
-"""
-    print_config(config::Configuration)
-
-Print a summary of the configuration parameters in a readable format.
-"""
-function print_config(config::Configuration)
-    println("=== Simulation Configuration ===")
-    
-    println("Physical Parameters:")
-    println("  Ec = $(config.physical.Ec/(2π)) GHz")
-    println("  Ej = $(config.physical.Ej/(2π)) GHz")
-    println("  ng = $(config.physical.ng)")
-    println("  g = $(config.physical.g/(2π)) GHz") 
-    println("  ω_d = $(config.physical.omega_d/(2π)) GHz")
-    println("  ω_r = $(config.physical.omega_r/(2π)) GHz")
-    println("  κ = $(config.physical.kappa/(2π)) GHz")
-    
-    println("\nSimulation Parameters:")
-    println("  n_charge_cut = $(config.simulation.n_charge_cut)")
-    println("  n_energy_cut = $(config.simulation.n_energy_cut)")
-    println("  photon_max = $(config.simulation.photon_max)")
-    
-    println("\nFloquet Parameters:")
-    println("  M_floquet = $(config.floquet.M_floquet)")
-    println("  coeff_step = $(config.floquet.coeff_step/(2π)) GHz")
-    
-    println("\nTime Parameters:")
-    println("  stop_time = $(config.time.stop_time)")
-    println("  T_period multiplier = $(config.time.period_multiplier)")
-    
-    println("=== End Configuration ===")
-end
-
-
-"""
-    amp_func(config::Configuration, a_max::Float64, t::Float64)
-
-Amplitude function with exponential ramp-up.
-
-# Arguments
-- `config`: Configuration struct containing physical parameters
-- `a_max`: Maximum amplitude
-- `t`: Time
-"""
-function amp_func(config::Configuration, a_max::Float64, t::Float64)     
-    return a_max * (1 - exp(-config.physical.kappa * t / 2)) 
-end
-
-"""
-    coherent_resonator_field(p, t::Float64)
-
-Calculate coherent resonator field evolution.
-
-# Arguments
-- `p`: Parameter object containing physical parameters
-- `t`: Time
-"""
-function coherent_resonator_field(p, t::Float64)
-    Delta = p.omega_r - p.omega_d
-    Gamma = (p.kappa / 2.0) + (im * Delta)
-    alpha_ss = (-im * p.a_max) / Gamma
-    return alpha_ss + (p.a_0 - alpha_ss) * exp(-Gamma * t)
-end
-
-function load_transmon_params(filepath::String)
-    dict = TOML.parsefile(filepath)
-    
-    # If the block is missing entirely, return defaults
-    if !haskey(dict, "physical_params")
-        return TransmonParams()
+    if cfg.drive !== nothing
+        println("[drive]")
+        println("  ω_d      = $(cfg.drive.omega_d / 2π) GHz")
+        println("  amplitude = $(cfg.drive.amplitude / 2π) GHz")
     end
-    
-    p = dict["physical_params"]
-    kwargs = Dict{Symbol, Any}()
-    haskey(p, "Ec") && (kwargs[:Ec] = p["Ec"])
-    haskey(p, "Ej") && (kwargs[:Ej] = p["Ej"])
-    haskey(p, "ng") && (kwargs[:ng] = p["ng"])
-    
-    return TransmonParams(; kwargs...)
+
+    if cfg.mist !== nothing
+        println("[mist]")
+        println("  photon_max = $(cfg.mist.photon_max)")
+    end
+
+    if cfg.floquet !== nothing
+        println("[floquet]")
+        println("  M_floquet  = $(cfg.floquet.M_floquet)")
+        println("  coeff_step = $(cfg.floquet.coeff_step / 2π) GHz")
+    end
+
+    if cfg.time !== nothing
+        println("[time]")
+        println("  stop_time        = $(cfg.time.stop_time) ns")
+        println("  period_multiplier = $(cfg.time.period_multiplier)")
+    end
+
+    println("═══════════════════════════════════════════════")
 end
 
-# Convenience accessor functions for easier parameter access
-"""
-    get_coupling(config::Configuration)
-
-Get the coupling strength from configuration.
-"""
-get_coupling(config::Configuration) = config.physical.g
-
-"""
-    get_drive_frequency(config::Configuration)
-
-Get the drive frequency from configuration.
-"""
-get_drive_frequency(config::Configuration) = config.physical.omega_d
-
-"""
-    get_resonator_frequency(config::Configuration)
-
-Get the resonator frequency from configuration.
-"""
-get_resonator_frequency(config::Configuration) = config.physical.omega_r
-
-"""
-    get_decay_rate(config::Configuration)
-
-Get the decay rate from configuration.
-"""
-get_decay_rate(config::Configuration) = config.physical.kappa
-
-"""
-    get_charge_cutoff(config::Configuration)
-
-Get the charge basis cutoff from configuration.
-"""
-get_charge_cutoff(config::Configuration) = config.simulation.n_charge_cut
-
-"""
-    get_energy_cutoff(config::Configuration)
-
-Get the energy basis cutoff from configuration.
-"""
-get_energy_cutoff(config::Configuration) = config.simulation.n_energy_cut
-
-"""
-    get_floquet_harmonics(config::Configuration)
-
-Get the number of Floquet harmonics from configuration.
-"""
-get_floquet_harmonics(config::Configuration) = config.floquet.M_floquet
+end # module SimulationConfig

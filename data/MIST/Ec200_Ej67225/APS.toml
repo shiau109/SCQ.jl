@@ -1,0 +1,42 @@
+# Ec=0.200 Ej=6.7225 parameter set
+
+[transmon]
+Ec = 0.200
+Ej = 6.7225
+ng = 0.2
+
+[transmon_sim]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[resonator]
+omega_r = 4.91235
+kappa_c = 0.0006
+g = 0.0235
+
+[drive]
+omega_d = 4.91225
+amplitude = 0.0
+
+[mist]
+photon_max = 800
+
+[floquet]
+M_floquet = 20
+coeff_step = 0.020
+
+[time]
+stop_time = 4000
+period_multiplier = 50
+
+
+
+
+
+
+
+
+
+
+
+

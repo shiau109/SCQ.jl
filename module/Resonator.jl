@@ -5,6 +5,7 @@ module Resonator
     Base.@kwdef struct ResonatorPhyParams
         omega_r::Float64 = 6.0       # Resonator frequency (GHz)
         kappa_c::Float64 = 0.0       # Damping rate (GHz)
+        g::Float64       = 0.0       # Qubit–resonator coupling (GHz)
     end
 
     # Define the physical reality of the Driving Field

@@ -1,0 +1,27 @@
+# Transmon Simulation Configuration — Single Transmon
+# All frequencies in GHz, times in ns (converted to angular freq on load)
+
+[transmon]
+Ec = 0.2020               # Charging energy (GHz)
+Ej = 6.721                # Josephson energy (GHz)
+ng = 0.2                  # Gate charge (dimensionless)
+
+[transmon_sim]
+n_charge_cut = 30         # Charge basis: -N to +N
+n_energy_cut = 6          # Energy basis truncation
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

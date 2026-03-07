@@ -1,30 +1,34 @@
-# Transmon Simulation Configuration
-# Default parameter set for superconducting transmon simulations
+# Transmon Simulation Configuration — APS Parameters
+# All frequencies in GHz, times in ns (converted to angular freq on load)
 
-[physical_params]
-# Physical parameters of the transmon
-Ec = 0.2020           # Charging energy (GHz)
-Ej = 6.721          # Josephson energy (GHz)  
-ng = 0.2                # Different gate charge
-g = 0.0235               # Qubit Resonator coupling (GHz)
-kappa = 0.0006             # resonator decay rate (1/ns/2pi or GHz)
-omega_r = 4.91235       # Higher drive frequency
-omega_d = 4.91225       # Higher drive frequency
+[transmon]
+Ec = 0.2020               # Charging energy (GHz)
+Ej = 6.721                # Josephson energy (GHz)
+ng = 0.2                  # Gate charge (dimensionless)
 
-[simulation_params]
-# Numerical simulation parameters
-n_charge_cut = 30       # Larger charge basis for stronger drive
-n_energy_cut = 12       # More energy states
-photon_max = 1000        # number max_coeff = sqrt(photon_max)*2g
+[transmon_sim]
+n_charge_cut = 30         # Charge basis: -N to +N
+n_energy_cut = 12         # Energy basis truncation (use "nothing" to skip)
 
-[time_params]
-# Time evolution and pulse parameters
-stop_time = 4000         # Shorter time for faster evolution
-period_multiplier = 50   # Fewer time steps per period
+[resonator]
+omega_r = 4.91235         # Resonator frequency (GHz)
+kappa_c = 0.0006          # Resonator decay rate (GHz)
+g = 0.0235                # Qubit–resonator coupling (GHz)
 
-[Floquet_param]
-M_floquet = 20          # More Floquet harmonics
-coeff_step = 0.020      # MHz
+[drive]
+omega_d = 4.91225         # Drive frequency (GHz)
+amplitude = 0.0           # Drive amplitude (GHz)
+
+[mist]
+photon_max = 1000         # Maximum photon number for sweeps
+
+[floquet]
+M_floquet = 20            # Floquet harmonics: -M to +M
+coeff_step = 0.020        # Amplitude sweep step (GHz)
+
+[time]
+stop_time = 4000          # Total simulation time (ns)
+period_multiplier = 50    # Time steps per period multiplier
 
 
 

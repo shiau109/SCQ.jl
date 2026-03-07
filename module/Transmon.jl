@@ -1,6 +1,9 @@
 module Transmon
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
+    export TransmonPhyParams, TransmonSimParams
+    export build_transmon_hamiltonian, build_transmon_ops
+    export transmon_approx, Ej_eff, get_diagonal_elements
 
     # Define the physical reality of the Transmon
     Base.@kwdef struct TransmonPhyParams
@@ -39,19 +42,23 @@ module Transmon
     end
 
     """
-        transmon_hamiltonian(Ec, Ej, ng, n_charge, cos_phi)
+        build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut [, n_energy_cut])
+        build_transmon_hamiltonian(phys::TransmonPhyParams, sim::TransmonSimParams)
 
     Returns the bare Transmon Hamiltonian: 4Ec(n - ng)^2 - Ej*cos(phi)
-
+    If `n_energy_cut` is provided (or `sim.n_energy_cut !== nothing`), returns the
+    Hamiltonian truncated to the energy eigenbasis; otherwise returns the charge basis.
     """
-    function build_transmon_hamiltonian(phys::TransmonPhyParams, sim::TransmonSimParams)
-        if sim.n_energy_cut === nothing
-            H, n_charge, cos_phi = transmon_charge_basis(phys.Ec, phys.Ej, phys.ng, sim.n_charge_cut)
+    function build_transmon_hamiltonian(Ec, Ej, ng, n_charge_cut, n_energy_cut=nothing)
+        if n_energy_cut === nothing
+            H, n_charge, cos_phi = transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
         else 
-            H, n_charge, cos_phi = transmon_energy_basis(phys.Ec, phys.Ej, phys.ng, sim.n_charge_cut, sim.n_energy_cut)
+            H, n_charge, cos_phi = transmon_energy_basis(Ec, Ej, ng, n_charge_cut, n_energy_cut)
         end
         return H, n_charge, cos_phi
     end
+    build_transmon_hamiltonian(p::TransmonPhyParams, s::TransmonSimParams) =
+        build_transmon_hamiltonian(p.Ec, p.Ej, p.ng, s.n_charge_cut, s.n_energy_cut)
 
     function transmon_charge_basis(Ec, Ej, ng, n_charge_cut)
 
@@ -83,7 +90,8 @@ module Transmon
     end
 
     """
-        transmon_params_to_duffing(Ec, Ej)
+        transmon_approx(Ej, Ec)
+        transmon_approx(phys::TransmonPhyParams)
 
     Helper to convert bare circuit parameters Ec and Ej to Duffing parameters.
     Approximation valid for transmon regime (Ej >> Ec).
@@ -93,6 +101,7 @@ module Transmon
         α = -Ec
         return ω_q, α
     end
+    transmon_approx(p::TransmonPhyParams) = transmon_approx(p.Ej, p.Ec)
 
     function Ej_eff(Ej_max, flux_ratio, d=0)
         return Ej_max * sqrt( cos( π * flux_ratio)^2 + d^2 * sin( π * flux_ratio)^2 )

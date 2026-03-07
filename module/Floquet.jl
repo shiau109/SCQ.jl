@@ -14,7 +14,6 @@ module Floquet
     end
 
 
-
 function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim::FloquetSimParams; verbose=false)        """
         Build Floquet Hamiltonian using systematic Kronecker product approach
         
