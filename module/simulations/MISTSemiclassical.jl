@@ -2,13 +2,11 @@ module MISTSemiclassical
 
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
-    # Define what a MISTSemiclassical needs, with sensible defaults
-    Base.@kwdef struct MISTSemiclassicalPhyParams
-        g::Float64 = 0.1
-        omega_d::Float64 = 6.0
-        omega_r::Float64 = 6.0
-        photon_max::Float64 = 1000
-    end
+    export lab_frame_simulation, rwa_simulation
+    export analyze_adiabatic_evolution, get_RWA_dressed_states
+    export photon_to_drive_coeff, drive_coeff_to_photon
+    export get_diagonal_elements
+
 
 
     function rotate_state_vec(psi_vec::Vector, phase, dim)
@@ -95,7 +93,7 @@ module MISTSemiclassical
     # 3. TRAJECTORY ANALYZER (High Level)
     # ==============================================================================
 
-    function analyze_adiabatic_evolution(sol, H_static, H_drive, params::MISTSemiclassicalPhyParams, alpha_func; lab_sol=true)
+    function analyze_adiabatic_evolution(sol, H_static, H_drive, coupling, drive, alpha_func; lab_sol=true)
         """
         Takes a simulation result (sol) and reconstructs the Dressed State Populations
         using adiabatic tracking to ensure smooth lines (no jumps).
@@ -106,7 +104,7 @@ module MISTSemiclassical
         t_list = sol.times[1:n_steps] # Truncate time list to match states
 
         dim = size(H_static, 1)
-        omega_d = params.omega_d
+        omega_d = drive.omega_d
         # Pre-calculate the static part of rotating frame Hamiltonian: (H_lab - w*N)
         # This saves us from subtracting diagonal matrices 10,000 times
         H_rot_static_data = lab_to_driving_frame(H_static, omega_d)
@@ -123,7 +121,7 @@ module MISTSemiclassical
             t = t_list[i]
             
             # 1. Get Drive Amplitude at this time
-            val = abs(alpha_func(t))*2*params.g
+            val = abs(alpha_func(t))*2*coupling.g
             
             # 2. Get Sorted Dressed States
             vecs_curr = get_RWA_dressed_states(H_rot_static_data, H_rwa_drive_data, val, vecs_prev)
@@ -155,8 +153,9 @@ module MISTSemiclassical
     # ==============================================================================
 
 
-    function lab_frame_simulation(H_static, charge_op, initial_state, t_list, params::MISTSemiclassicalPhyParams, alpha_func)
+    function lab_frame_simulation(H_static, charge_op, initial_state, t_list, coupling, drive, alpha_func)
         # alpha_func(t) returns complex coherent field amplitude α(t)
+        params = (omega_d = drive.omega_d, g = coupling.g)
         coeff(p, t) = abs(alpha_func(t)) * cos(p.omega_d * t) * (2 * p.g)
         
         H_driving = QobjEvo(charge_op, coeff)
@@ -165,12 +164,13 @@ module MISTSemiclassical
         return sol
     end
 
-    function rwa_simulation(H_static, charge_op, initial_state, t_list, params::MISTSemiclassicalPhyParams, alpha_func)
+    function rwa_simulation(H_static, charge_op, initial_state, t_list, coupling, drive, alpha_func)
         # alpha_func(t) returns complex coherent field amplitude α(t)
+        params = (omega_d = drive.omega_d, g = coupling.g)
         coeff = (p, t) -> 0.5 * abs(alpha_func(t)) * (2 * p.g)
         @show coeff(params, t_list[end])
         H_rwa_couple = get_diagonal_elements(charge_op, 1)
-        H_rot_static  = Qobj(lab_to_driving_frame(H_static, params.omega_d))
+        H_rot_static  = Qobj(lab_to_driving_frame(H_static, drive.omega_d))
         H_rwa_driving = QobjEvo(H_rwa_couple, coeff)
         
         sol = sesolve(H_rot_static + H_rwa_driving, initial_state, t_list, params=params, progress_bar=false, maxiters=1e7)

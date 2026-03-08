@@ -1,6 +1,7 @@
 module Driving
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
+    export DrivingPhyParams
 
     # Define the physical reality of the Driving Field
     Base.@kwdef struct DrivingPhyParams

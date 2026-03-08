@@ -2,7 +2,11 @@
 module Floquet
 
     using QuantumToolbox, SparseArrays, LinearAlgebra
-        # Define what a MISTSemiclassical needs, with sensible defaults
+
+    export FloquetPhyParams, FloquetSimParams
+    export build_floquet_hamiltonian, bare_floquet_mapping, track_eigenvalues
+
+    # Define what a MISTSemiclassical needs, with sensible defaults
     Base.@kwdef struct FloquetPhyParams
         omega_d::Float64 = 0.1
         amp_d::Float64 = 0.1

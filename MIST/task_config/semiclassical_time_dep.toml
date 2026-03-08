@@ -10,6 +10,8 @@ experiment_name = "simple_sim"
 # This must perfectly match the key in your device.toml (e.g., [components.qubit1])
 qubit_name = "qubit1"
 resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
 
 
 [time]

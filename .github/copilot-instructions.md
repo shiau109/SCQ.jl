@@ -36,27 +36,44 @@
 
 ```
 SCQ.jl/
-├── AI_CONTEXT.md              ← This file
-├── MIST_Model.jl              ← Standalone MIST model (legacy/prototype)
+├── .github/
+│   └── copilot-instructions.md  ← This file
+├── MIST_Model.jl                ← Standalone MIST model (legacy/prototype)
 │
-├── module/                    ← Core physics modules
-│   ├── Transmon.jl            ← Transmon Hamiltonian (charge & energy basis)
-│   ├── Resonator.jl           ← Resonator + coherent field dynamics
-│   ├── DuffingOscillator.jl   ← Duffing (Fock-basis) transmon approximation
-│   ├── MISTSemiclassical.jl   ← MIST semiclassical simulation & analysis
-│   ├── Floquet.jl             ← Floquet–Fourier Hamiltonian & eigenvalue tracking
-│   ├── ParametricDrive.jl     ← Parametric / flux-modulated drives
-│   └── SimulationConfig.jl    ← TOML config loader (NamedTuples, zero physics deps)
+├── module/                      ← Core physics modules
+│   ├── SimulationConfig.jl      ← TOML config loader (zero physics deps)
+│   ├── components/              ← Component parameter structs
+│   │   ├── Transmon.jl          ← Transmon Hamiltonian (charge & energy basis)
+│   │   ├── Resonator.jl         ← Resonator + coherent field dynamics
+│   │   ├── Coupling.jl          ← Coupling parameter struct
+│   │   ├── Driving.jl           ← Driving field parameter struct
+│   │   └── DuffingOscillator.jl ← Duffing (Fock-basis) transmon approximation
+│   └── simulations/             ← Simulation method modules
+│       ├── MISTSemiclassical.jl ← MIST semiclassical simulation & analysis
+│       ├── Floquet.jl           ← Floquet–Fourier Hamiltonian & eigenvalue tracking
+│       └── ParametricDrive.jl   ← Parametric / flux-modulated drives
 │
-├── MIST/                      ← MIST-specific notebooks & data
-│   ├── config/                ← TOML parameter files for MIST runs
-│   ├── data/                  ← Precomputed sweep results (.h5)
-│   └── *.ipynb                ← MIST analysis notebooks
+├── devices_config/              ← Device TOML files (physical models)
+│   ├── new_device.toml          ← Example device config
+│   └── *.toml
 │
-├── example/                   ← Example / paper-figure notebooks
-├── *.ipynb                    ← Top-level experiment notebooks
-└── *.toml                     ← Top-level config files
+├── single_transmon/             ← Single-transmon notebooks & tasks
+│   ├── task_config/
+│   │   └── eigenstate.toml
+│   └── *.ipynb
+│
+├── MIST/                        ← MIST-specific notebooks & tasks
+│   ├── task_config/
+│   │   ├── Floquet_spectrum.toml
+│   │   └── semiclassical_time_dep.toml
+│   └── *.ipynb
+│
+├── data/                        ← Precomputed sweep results (.h5)
+├── tmp/                         ← Temporary/scratch files (IGNORE)
+└── *.ipynb                      ← Top-level experiment notebooks
 ```
+
+> **Note:** The `tmp/` folder contains temporary scratch files. Ignore all files in `tmp/` — do not read, modify, or reference them.
 
 ---
 
@@ -64,7 +81,7 @@ SCQ.jl/
 
 ### 4.1 Units
 - **Config files (TOML):** all frequencies in **GHz**, times in **ns**.
-- **Internal code:** frequencies are converted to **angular frequency** (multiply by 2π) when parsed by `SimulationConfig.load_config()`.
+- **No automatic unit conversion:** `SimulationConfig` returns values as-is from the TOML. Users handle ×2π conversion when constructing physics structs if needed.
 - Energies follow the convention $E = \hbar\omega$ with $\hbar = 1$, so energy and angular frequency are interchangeable.
 
 ### 4.2 Configuration-Driven Workflow
@@ -79,57 +96,104 @@ SCQ.jl/
 - Prefer sparse matrices (`spdiagm`, `sparse`) for Hamiltonians; dense `eigen` is fine for small truncated systems.
 - `Qobj` wrapping: wrap final Hamiltonians/operators in `Qobj(...)` for QuantumToolbox compatibility.
 
-### 4.5 Config ↔ Physics Module Separation (Architecture Rule)
-> **Parameter structs live in physics modules; the config loader has zero physics dependencies.**
+### 4.5 Config Architecture: Device + Task Separation
+> **Two-file configuration system: Device defines the physical model, Task defines the simulation method.**
 
-- Each physics module (e.g. `Transmon.jl`) defines its own `@kwdef struct` (e.g. `TransmonPhyParams`).
-  This keeps the struct co-located with the code that uses it — if you need the simulation, you need those parameters.
-- `SimulationConfig.jl` only depends on `TOML` (stdlib). It parses `.toml` files and returns **`NamedTuple`s** — not typed structs.
-- Conversion from NamedTuple → typed struct happens in notebook code via **splatting**:
-  ```julia
-  cfg = load_config("config/APS.toml")       # NamedTuple
-  params = TransmonPhyParams(; cfg.transmon...)  # typed struct
-  ```
-- This means notebooks only need to `include` the physics modules they actually use.
-  A transmon-only notebook doesn't pull in Resonator, MIST, or Floquet.
-- **Never** add `import ..SomePhysicsModule` to `SimulationConfig.jl`.
-- **Never** create separate config loaders per use case (e.g. no `TransmonConfig.jl`). One `SimulationConfig` handles all TOML files.
-
-### 4.4 Typical TOML Config Structure
+#### Device Config (`devices_config/*.toml`)
+Describes the physical system — components, interactions, drives:
 ```toml
-[transmon]
-Ec = 0.202            # Charging energy (GHz)  → TransmonPhyParams
-Ej = 6.721            # Josephson energy (GHz)
-ng = 0.2              # Gate charge (dimensionless)
+[components.qubit1]
+type = "transmon"
+  [components.qubit1.physicsParams]
+  Ec = 0.195
+  Ej = 6.9225
+  ng = 0.0
+  [components.qubit1.simParams]
+  n_charge_cut = 30
+  n_energy_cut = 6
 
-[transmon_sim]
-n_charge_cut = 30     # Charge basis: -N to +N  → TransmonSimParams
-n_energy_cut = 12     # Energy basis truncation (or "nothing")
+[components.res1]
+type = "resonator"
+  [components.res1.physicsParams]
+  omega = 6.0
+  kappa_c = 0.0006
 
-[resonator]
-omega_r = 4.91235     # Resonator frequency (GHz)  → ResonatorPhyParams
-kappa_c = 0.0006      # Resonator decay rate (GHz)
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+  [interactions.q1_r1_coupling.physicsParams]
+  g = 0.1
 
-[drive]
-omega_d = 4.91225     # Drive frequency (GHz)  → DrivingPhyParams
-amplitude = 0.0       # Drive amplitude (GHz)
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+  [drives.res1_microwave.physicsParams]
+  amplitude = 0.05
+  omega_d = 6.0
+```
 
-[mist]
-g = 0.0235            # Qubit–resonator coupling (GHz)  → MISTSemiclassicalPhyParams
-photon_max = 1000     # Max photon number for sweeps
+Each component's `type` field maps to a struct in `module/components/`:
+- `"transmon"` → `TransmonPhyParams` + `TransmonSimParams`
+- `"resonator"` → `ResonatorPhyParams`
+- `"coupling"` → `CouplingPhyParams`
+- `"driving"` → `DrivingPhyParams`
 
-[floquet]
-M_floquet = 20        # Floquet harmonics: -M to +M  → FloquetSimParams
-coeff_step = 0.020    # Amplitude sweep step (GHz)   → FloquetSweepParams
+#### Task Config (`*/task_config/*.toml`)
+Specifies simulation method parameters and which device components to use:
+```toml
+[metadata]
+experiment_name = "simple_sim"
+
+[target]
+qubit_name = "qubit1"
+resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
 
 [time]
-stop_time = 4000      # Total simulation time (ns)  → TimeParams
+stop_time = 4000
 period_multiplier = 50
 ```
 
-Each `[section]` maps to a `cfg` field of the same name (NamedTuple or `nothing` if absent).
-The `→` shows which physics-module struct the NamedTuple should be splatted into.
-All frequency/energy fields are multiplied by 2π on load.
+Single-component tasks use `active_component` instead:
+```toml
+[target]
+active_component = "qubit1"
+```
+
+#### Config Loader Architecture
+- `SimulationConfig.jl` has **zero** physics module dependencies (only `TOML` stdlib).
+- `load_device_config(path)` — generic device parser, returns nested NamedTuples.
+- **Task-specific loaders** combine device + task config, extracting only relevant components:
+  - `load_eigenstate_config(device_path, task_path)` — single component
+  - `load_floquet_config(device_path, task_path)` — qubit, resonator, coupling, drive + Floquet params
+  - `load_mist_semiclassical_config(device_path, task_path)` — qubit, resonator, coupling, drive + time params
+- Each returns a task-specific NamedTuple. No unit conversion.
+
+#### Notebook Usage Pattern
+```julia
+include("module/components/Transmon.jl")
+include("module/SimulationConfig.jl")
+using .Transmon, .SimulationConfig
+
+cfg = load_eigenstate_config("devices_config/new_device.toml", "single_transmon/task_config/eigenstate.toml")
+t_params = TransmonPhyParams(; cfg.component.physicsParams...)
+t_sim    = TransmonSimParams(; cfg.component.simParams...)
+```
+
+```julia
+cfg = load_mist_semiclassical_config("devices_config/new_device.toml", "MIST/task_config/semiclassical_time_dep.toml")
+t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
+t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
+res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
+coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
+drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
+```
+
+### 4.4 Typical TOML Config Structure
+
+See **§4.5** for the Device + Task config format and examples.
 
 ---
 
@@ -143,16 +207,25 @@ All frequency/energy fields are multiplied by 2π on load.
   - `Ej_eff(Ej_max, flux_ratio, d)` → effective Josephson energy under flux
 
 ### `Resonator.jl`
-- **Structs:** `ResonatorPhyParams` (omega_r, kappa_c), `DrivingPhyParams` (omega_d, amplitude)
+- **Struct:** `ResonatorPhyParams` (omega, kappa_c)
 - **Key functions:**
-  - `coherent_resonator_field(res, drive, a_0, t)` → α(t) classical field evolution
+  - `coherent_resonator_field(res, drive, t, a_0)` → α(t) classical field evolution
   - `photon_to_resonator_drive_amp(n, res)` / `resonator_drive_amp_to_photon(res, drive)`
+  - `amp_func(res, drive, t)` → amplitude with exponential ramp-up
+- **Note:** `DrivingPhyParams` is defined in `Driving.jl` and imported here.
+
+### `Coupling.jl`
+- **Struct:** `CouplingPhyParams` (g)
+
+### `Driving.jl`
+- **Struct:** `DrivingPhyParams` (omega_d, amplitude)
 
 ### `MISTSemiclassical.jl`
-- **Struct:** `MISTSemiclassicalPhyParams` (g, omega_d, omega_r, photon_max)
+- **No struct** — uses `CouplingPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.
 - **Key functions:**
-  - `lab_frame_simulation(...)` / `rwa_simulation(...)` → time-dependent Schrödinger evolution
-  - `analyze_adiabatic_evolution(sol, ...)` → dressed-state population tracking
+  - `lab_frame_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → time-dependent Schrödinger evolution
+  - `rwa_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → RWA evolution
+  - `analyze_adiabatic_evolution(sol, H, H_drive, coupling, drive, alpha_func)` → dressed-state population tracking
   - `get_RWA_dressed_states(...)` → instantaneous eigenstates with adiabatic sorting
 
 ### `Floquet.jl`
@@ -171,38 +244,45 @@ All frequency/energy fields are multiplied by 2π on load.
 
 ### `SimulationConfig.jl` (module)
 - **Zero dependencies** on physics modules — only uses `TOML` stdlib.
-- Returns **`NamedTuple`s**, not typed structs. Each TOML `[section]` maps to a NamedTuple field. Missing sections are `nothing`.
+- Returns **`NamedTuple`s**, not typed structs. No unit conversion.
 - **Key functions:**
-  - `load_config(file)` → NamedTuple (auto-converts GHz → angular freq ×2π)
-  - `print_config(cfg)` — pretty-print with GHz conversion
+  - `load_device_config(file)` → NamedTuple with `components`, `interactions`, `drives`
+  - `load_eigenstate_config(device, task)` → single-component task config
+  - `load_floquet_config(device, task)` → Floquet task config (qubit, resonator, coupling, drive + floquet params)
+  - `load_mist_semiclassical_config(device, task)` → MIST task config (qubit, resonator, coupling, drive + time params)
+  - `print_device_config(cfg)` — pretty-print device config
   - `list_configs(dir)` — list `.toml` files
 - **Converting to physics structs** — done in notebook code via Julia splatting:
   ```julia
-  params = TransmonPhyParams(; cfg.transmon...)
-  sim    = TransmonSimParams(; cfg.transmon_sim...)
+  cfg = load_eigenstate_config("devices_config/new_device.toml", "single_transmon/task_config/eigenstate.toml")
+  params = TransmonPhyParams(; cfg.component.physicsParams...)
+  sim    = TransmonSimParams(; cfg.component.simParams...)
   ```
 - **Minimal usage (transmon-only):**
   ```julia
-  include("module/Transmon.jl")
+  include("module/components/Transmon.jl")
   include("module/SimulationConfig.jl")
-  using .SimulationConfig
+  using .Transmon, .SimulationConfig
 
-  cfg = load_config("config/single_transmon.toml")
-  Ec = cfg.transmon.Ec   # use NamedTuple fields directly
+  cfg = load_eigenstate_config("devices_config/new_device.toml", "single_transmon/task_config/eigenstate.toml")
+  t_params = TransmonPhyParams(; cfg.component.physicsParams...)
   ```
 - **Full usage (MIST simulation):**
   ```julia
-  include("module/Transmon.jl")
-  include("module/Resonator.jl")
-  include("module/MISTSemiclassical.jl")
-  include("module/Floquet.jl")
+  include("module/components/Transmon.jl")
+  include("module/components/Resonator.jl")
+  include("module/components/Coupling.jl")
+  include("module/components/Driving.jl")
+  include("module/simulations/MISTSemiclassical.jl")
   include("module/SimulationConfig.jl")
-  using .Transmon, .Resonator, .MISTSemiclassical, .Floquet, .SimulationConfig
+  using .Transmon, .Resonator, .Coupling, .Driving, .MISTSemiclassical, .SimulationConfig
 
-  cfg = load_config("config/APS.toml")
-  print_config(cfg)
-  t_params = TransmonPhyParams(; cfg.transmon...)
-  res      = ResonatorPhyParams(; cfg.resonator...)
+  cfg = load_mist_semiclassical_config("devices_config/new_device.toml", "MIST/task_config/semiclassical_time_dep.toml")
+  print_device_config(load_device_config("devices_config/new_device.toml"))
+  t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
+  res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
+  coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
+  drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
   ```
 
 ### `MIST_Model.jl` (standalone, legacy)

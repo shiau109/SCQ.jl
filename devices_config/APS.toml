@@ -1,34 +1,55 @@
-# Transmon Simulation Configuration — APS Parameters
-# All frequencies in GHz, times in ns (converted to angular freq on load)
+# APS Device Configuration — New Nested Format
+# All frequencies in GHz, times in ns
 
-[transmon]
-Ec = 0.2020               # Charging energy (GHz)
-Ej = 6.721                # Josephson energy (GHz)
-ng = 0.2                  # Gate charge (dimensionless)
+# ==========================================
+# SYSTEM COMPONENTS
+# ==========================================
 
-[transmon_sim]
-n_charge_cut = 30         # Charge basis: -N to +N
-n_energy_cut = 8          # Energy basis truncation (use "nothing" to skip)
+[components.qubit1]
+type = "transmon"
 
-[resonator]
-omega_r = 4.91235         # Resonator frequency (GHz)
-kappa_c = 0.0006          # Resonator decay rate (GHz)
+    [components.qubit1.physicsParams]
+    Ec = 0.2020               # Charging energy (GHz)
+    Ej = 6.721                # Josephson energy (GHz)
+    ng = 0.2                  # Gate charge (dimensionless)
 
-[drive]
-omega_d = 4.91225         # Drive frequency (GHz)
-amplitude = 1.0           # Drive amplitude (GHz)
+    [components.qubit1.simParams]
+    n_charge_cut = 30         # Charge basis: -N to +N
+    n_energy_cut = 8          # Energy basis truncation
 
-[mist]
-g = 0.0235                # Qubit–resonator coupling (GHz)
-photon_max = 1000         # Maximum photon number for sweeps
 
-[floquet]
-M_floquet = 20            # Floquet harmonics: -M to +M
-coeff_step = 0.020        # Amplitude sweep step (GHz)
+[components.res1]
+type = "resonator"
 
-[time]
-stop_time = 4000          # Total simulation time (ns)
-period_multiplier = 50    # Time steps per period multiplier
+    [components.res1.physicsParams]
+    omega = 4.91235           # Bare frequency (GHz)
+    kappa_c = 0.0006          # Resonator decay rate (GHz)
+
+
+# ==========================================
+# INTERACTIONS (Couplings)
+# ==========================================
+
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+
+    [interactions.q1_r1_coupling.physicsParams]
+    g = 0.0235                # Transverse coupling strength (GHz)
+
+
+# ==========================================
+# DRIVES (Time-Dependent Terms)
+# ==========================================
+
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+
+    [drives.res1_microwave.physicsParams]
+    amplitude = 1.0           # Drive strength epsilon (GHz)
+    omega_d = 4.91225         # Drive frequency (GHz)
 
 
 
