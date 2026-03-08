@@ -1,5 +1,6 @@
 module MISTSemiclassical
 
+    using QuantumToolbox, LinearAlgebra, SparseArrays
 
     # Define what a MISTSemiclassical needs, with sensible defaults
     Base.@kwdef struct MISTSemiclassicalPhyParams
@@ -94,10 +95,12 @@ module MISTSemiclassical
     # 3. TRAJECTORY ANALYZER (High Level)
     # ==============================================================================
 
-    function analyze_adiabatic_evolution(sol, H_static, H_drive, params, alpha_func; lab_sol=true)
+    function analyze_adiabatic_evolution(sol, H_static, H_drive, params::MISTSemiclassicalPhyParams, alpha_func; lab_sol=true)
         """
         Takes a simulation result (sol) and reconstructs the Dressed State Populations
         using adiabatic tracking to ensure smooth lines (no jumps).
+
+        alpha_func(t) should return the complex coherent field amplitude α(t).
         """
         n_steps = length(sol.states) 
         t_list = sol.times[1:n_steps] # Truncate time list to match states
@@ -120,7 +123,7 @@ module MISTSemiclassical
             t = t_list[i]
             
             # 1. Get Drive Amplitude at this time
-            val = abs(alpha_func(params, t))*2*params.g
+            val = abs(alpha_func(t))*2*params.g
             
             # 2. Get Sorted Dressed States
             vecs_curr = get_RWA_dressed_states(H_rot_static_data, H_rwa_drive_data, val, vecs_prev)
@@ -152,32 +155,25 @@ module MISTSemiclassical
     # ==============================================================================
 
 
-    function lab_frame_simulation(H_static, charge_op, initial_state, t_list, params, alpha_func)
-        # Define time-dependent coeff
-        coeff(p, t) = abs(alpha_func(p, t)) * cos(p.omega_d * t) *(2*params.g)
+    function lab_frame_simulation(H_static, charge_op, initial_state, t_list, params::MISTSemiclassicalPhyParams, alpha_func)
+        # alpha_func(t) returns complex coherent field amplitude α(t)
+        coeff(p, t) = abs(alpha_func(t)) * cos(p.omega_d * t) * (2 * p.g)
         
         H_driving = QobjEvo(charge_op, coeff)
         
-        # Solve
-        # We pass 'params' here so the solver passes it to 'coeff'
-        sol = sesolve(H_static + H_driving, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
+        sol = sesolve(H_static + H_driving, initial_state, t_list, params=params, progress_bar=false, maxiters=1e7)
         return sol
     end
 
-    function rwa_simulation(H_static, charge_op, initial_state, t_list, params, alpha_func)
-        # Assume input in lab frame
-        # Define time-dependent coeff
-        
-        coeff = (p, t) -> 0.5 * abs(alpha_func(p, t)) *(2*params.g)
+    function rwa_simulation(H_static, charge_op, initial_state, t_list, params::MISTSemiclassicalPhyParams, alpha_func)
+        # alpha_func(t) returns complex coherent field amplitude α(t)
+        coeff = (p, t) -> 0.5 * abs(alpha_func(t)) * (2 * p.g)
         @show coeff(params, t_list[end])
-        H_rwa_couple = get_diagonal_elements(charge_op,1)
-        omega_d = params.omega_d
-        H_rot_static  = Qobj(lab_to_driving_frame(H_static, omega_d))
+        H_rwa_couple = get_diagonal_elements(charge_op, 1)
+        H_rot_static  = Qobj(lab_to_driving_frame(H_static, params.omega_d))
         H_rwa_driving = QobjEvo(H_rwa_couple, coeff)
         
-        # Solve
-        # We pass 'params' here so the solver passes it to 'coeff'
-        sol = sesolve(H_rot_static + H_rwa_driving, initial_state, t_list, params=params, progress_bar=false,maxiters=1e7)
+        sol = sesolve(H_rot_static + H_rwa_driving, initial_state, t_list, params=params, progress_bar=false, maxiters=1e7)
         return sol
     end
 
@@ -199,6 +195,49 @@ module MISTSemiclassical
         return (A_q/(2*g))^2
     end
 
-  
+      """
+        get_diagonal_elements(n_charge_energybasis, i)
+
+    Extract the i-th diagonal offset as a matrix with only those elements preserved.
+    All other elements are set to zero.
+    - i=0: main diagonal only
+    - i=1: first superdiagonal only  
+    - i=2: second superdiagonal only
+    - etc.
+
+    Arguments:
+    - n_charge_energybasis: n×n matrix (can be Qobj or regular matrix)
+    - i: diagonal offset (non-negative integer)
+
+    Returns:
+    - Matrix with only the i-th diagonal elements, rest are zeros
+    """
+    function get_diagonal_elements(n_charge_energybasis, i::Int)
+        # Handle both Qobj and regular matrices
+        if isa(n_charge_energybasis, Qobj)
+            matrix = n_charge_energybasis.data
+        else
+            matrix = n_charge_energybasis
+        end
+        
+        # Create a zero matrix of the same size
+        result = zeros(eltype(matrix), size(matrix))
+        
+        # Extract the i-th diagonal and place it in the result matrix
+        sdiag_elements = diag(matrix, i)
+        sdiag_elements_d = diag(matrix, -i)
+        # Fill the i-th diagonal of the result matrix
+        for j in 1:length(sdiag_elements)
+            result[j, j+i] = sdiag_elements[j]
+            result[j+i, j] = sdiag_elements_d[j]
+        end
+        
+        # Return as same type as input (Qobj or regular matrix)
+        if isa(n_charge_energybasis, Qobj)
+            return Qobj(result)
+        else
+            return result
+        end
+    end
 
 end

@@ -30,7 +30,7 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         - eigenvalues: Sorted eigenvalues
         """
         
-        I_dim = M_floquet * 2 + 1  # Total number of Floquet replicas
+        I_dim = sim.M_floquet * 2 + 1  # Total number of Floquet replicas
         verbose && println("Number of Floquet replicas: ", I_dim)
         
         # Step 1: Create 1D array from -M_floquet to M_floquet
@@ -72,7 +72,7 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
     end
 
 
-    function analyze_floquet_states(H_system, n_charge_op, omega_d, M_floquet; verbose=false)
+    function bare_floquet_mapping(H_system, n_charge_op, omega_d, M_floquet; verbose=false)
         """
         Analyze Floquet state mapping for any Hamiltonian system
         
@@ -91,8 +91,10 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         - ψ_fbare: Bare Floquet eigenstates
         """
         
-        # Build bare Floquet Hamiltonian
-        H_floquet_fbare = build_floquet_hamiltonian(H_system, n_charge_op, omega_d, 0, M_floquet, verbose=verbose)
+        # Build bare Floquet Hamiltonian (amp_d=0 for bare states)
+        H_floquet_fbare = build_floquet_hamiltonian(H_system, n_charge_op,
+            FloquetPhyParams(omega_d=omega_d, amp_d=0.0),
+            FloquetSimParams(M_floquet=M_floquet), verbose=verbose)
         
         # Get eigenstates
         λ_fbare, ψ_fbare = eigenstates(H_floquet_fbare)
@@ -162,7 +164,7 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         - omega_d: Drive frequency  
         - amp_d_list: Array of drive amplitudes
         - M_floquet: Number of Floquet replicas
-        - initial_mapping: Initial state indices from analyze_floquet_states
+        - initial_mapping: Initial state indices from bare_floquet_mapping
         - verbose: Print progress
         
         Returns:
@@ -182,7 +184,9 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         
         for (idx_amp, amp) in enumerate(amp_d_list)
             # Build driven Hamiltonian
-            H_driving = build_floquet_hamiltonian(H_system, n_charge_op, omega_d, amp, M_floquet, verbose=false)
+            H_driving = build_floquet_hamiltonian(H_system, n_charge_op,
+                FloquetPhyParams(omega_d=omega_d, amp_d=amp),
+                FloquetSimParams(M_floquet=M_floquet), verbose=false)
             λ_driving, ψ_driving = eigenstates(H_driving)
             
             if idx_amp == 1

@@ -56,7 +56,6 @@ function load_config(filepath::String)
         (
             omega_r = get(sec, "omega_r", 6.0) * 2π,
             kappa_c = get(sec, "kappa_c", 0.0) * 2π,
-            g       = get(sec, "g", 0.0) * 2π,
         )
     else
         nothing
@@ -77,6 +76,7 @@ function load_config(filepath::String)
     mist = if haskey(d, "mist")
         sec = d["mist"]
         (
+            g          = get(sec, "g", 0.0) * 2π,
             photon_max = Float64(get(sec, "photon_max", 1000)),
         )
     else
@@ -159,7 +159,6 @@ function print_config(cfg)
         println("[resonator]")
         println("  ω_r      = $(cfg.resonator.omega_r / 2π) GHz")
         println("  κ_c      = $(cfg.resonator.kappa_c / 2π) GHz")
-        println("  g        = $(cfg.resonator.g / 2π) GHz")
     end
 
     if cfg.drive !== nothing
@@ -170,6 +169,7 @@ function print_config(cfg)
 
     if cfg.mist !== nothing
         println("[mist]")
+        println("  g          = $(cfg.mist.g / 2π) GHz")
         println("  photon_max = $(cfg.mist.photon_max)")
     end
 

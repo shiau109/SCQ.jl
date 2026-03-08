@@ -109,14 +109,14 @@ n_energy_cut = 12     # Energy basis truncation (or "nothing")
 [resonator]
 omega_r = 4.91235     # Resonator frequency (GHz)  → ResonatorPhyParams
 kappa_c = 0.0006      # Resonator decay rate (GHz)
-g = 0.0235            # Qubit–resonator coupling (GHz)
 
 [drive]
 omega_d = 4.91225     # Drive frequency (GHz)  → DrivingPhyParams
 amplitude = 0.0       # Drive amplitude (GHz)
 
 [mist]
-photon_max = 1000     # Max photon number for sweeps  → MISTSemiclassicalPhyParams
+g = 0.0235            # Qubit–resonator coupling (GHz)  → MISTSemiclassicalPhyParams
+photon_max = 1000     # Max photon number for sweeps
 
 [floquet]
 M_floquet = 20        # Floquet harmonics: -M to +M  → FloquetSimParams
@@ -143,7 +143,7 @@ All frequency/energy fields are multiplied by 2π on load.
   - `Ej_eff(Ej_max, flux_ratio, d)` → effective Josephson energy under flux
 
 ### `Resonator.jl`
-- **Structs:** `ResonatorPhyParams` (omega_r, kappa_c, g), `DrivingPhyParams` (omega_d, amplitude)
+- **Structs:** `ResonatorPhyParams` (omega_r, kappa_c), `DrivingPhyParams` (omega_d, amplitude)
 - **Key functions:**
   - `coherent_resonator_field(res, drive, a_0, t)` → α(t) classical field evolution
   - `photon_to_resonator_drive_amp(n, res)` / `resonator_drive_amp_to_photon(res, drive)`
@@ -159,7 +159,7 @@ All frequency/energy fields are multiplied by 2π on load.
 - **Structs:** `FloquetPhyParams` (omega_d, amp_d), `FloquetSimParams` (M_floquet)
 - **Key functions:**
   - `build_floquet_hamiltonian(H, n_charge, phys, sim)` → extended Floquet matrix
-  - `analyze_floquet_states(...)` → bare → Floquet state mapping
+  - `bare_floquet_mapping(...)` → bare → Floquet state mapping
   - `track_eigenvalues(...)` → quasienergy vs drive amplitude with adiabatic tracking
 
 ### `DuffingOscillator.jl`

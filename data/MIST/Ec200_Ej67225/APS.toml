@@ -12,13 +12,13 @@ n_energy_cut = 12
 [resonator]
 omega_r = 4.91235
 kappa_c = 0.0006
-g = 0.0235
 
 [drive]
 omega_d = 4.91225
 amplitude = 0.0
 
 [mist]
+g = 0.0235
 photon_max = 800
 
 [floquet]

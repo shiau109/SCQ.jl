@@ -107,49 +107,6 @@ module Transmon
         return Ej_max * sqrt( cos( π * flux_ratio)^2 + d^2 * sin( π * flux_ratio)^2 )
     end
 
-    """
-        get_diagonal_elements(n_charge_energybasis, i)
 
-    Extract the i-th diagonal offset as a matrix with only those elements preserved.
-    All other elements are set to zero.
-    - i=0: main diagonal only
-    - i=1: first superdiagonal only  
-    - i=2: second superdiagonal only
-    - etc.
-
-    Arguments:
-    - n_charge_energybasis: n×n matrix (can be Qobj or regular matrix)
-    - i: diagonal offset (non-negative integer)
-
-    Returns:
-    - Matrix with only the i-th diagonal elements, rest are zeros
-    """
-    function get_diagonal_elements(n_charge_energybasis, i::Int)
-        # Handle both Qobj and regular matrices
-        if isa(n_charge_energybasis, Qobj)
-            matrix = n_charge_energybasis.data
-        else
-            matrix = n_charge_energybasis
-        end
-        
-        # Create a zero matrix of the same size
-        result = zeros(eltype(matrix), size(matrix))
-        
-        # Extract the i-th diagonal and place it in the result matrix
-        sdiag_elements = diag(matrix, i)
-        sdiag_elements_d = diag(matrix, -i)
-        # Fill the i-th diagonal of the result matrix
-        for j in 1:length(sdiag_elements)
-            result[j, j+i] = sdiag_elements[j]
-            result[j+i, j] = sdiag_elements_d[j]
-        end
-        
-        # Return as same type as input (Qobj or regular matrix)
-        if isa(n_charge_energybasis, Qobj)
-            return Qobj(result)
-        else
-            return result
-        end
-    end
 
 end # module Transmon

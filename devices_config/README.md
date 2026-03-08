@@ -60,9 +60,9 @@ drv      = DrivingPhyParams(; cfg.drive...)
 |:-----------------|:-----------------|:------------------------------------|:-----------------------------------|
 | `[transmon]`     | `cfg.transmon`     | Ec, Ej, ng                        | `TransmonPhyParams`                |
 | `[transmon_sim]` | `cfg.transmon_sim` | n_charge_cut, n_energy_cut        | `TransmonSimParams`                |
-| `[resonator]`    | `cfg.resonator`    | omega_r, kappa_c, g               | `ResonatorPhyParams`               |
+| `[resonator]`    | `cfg.resonator`    | omega_r, kappa_c                  | `ResonatorPhyParams`               |
 | `[drive]`        | `cfg.drive`        | omega_d, amplitude                | `DrivingPhyParams`                 |
-| `[mist]`         | `cfg.mist`         | photon_max                        | — (config-only)                    |
+| `[mist]`         | `cfg.mist`         | g, photon_max                     | `MISTSemiclassicalPhyParams`       |
 | `[floquet]`      | `cfg.floquet`      | M_floquet, coeff_step             | `FloquetSimParams` / custom        |
 | `[time]`         | `cfg.time`         | stop_time, period_multiplier      | — (config-only)                    |
 

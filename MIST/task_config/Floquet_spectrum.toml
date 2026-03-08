@@ -1,0 +1,19 @@
+# ==========================================
+# EXPERIMENT CONFIGURATION
+# Focus: (single qubit)
+# ==========================================
+
+[metadata]
+experiment_name = "simple_sim"
+
+[target]
+# This must perfectly match the key in your device.toml (e.g., [components.qubit1])
+qubit_name = "qubit1"
+resonator_name = "res1"
+
+
+[size]
+M_floquet = 3            # Floquet harmonics: -M to +M
+
+[sweep]
+coeff_step = 0.020        # Amplitude sweep step (GHz)

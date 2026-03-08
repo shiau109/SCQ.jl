@@ -1,0 +1,11 @@
+# ==========================================
+# EXPERIMENT CONFIGURATION
+# Focus: (single qubit)
+# ==========================================
+
+[metadata]
+experiment_name = "simple_sim"
+
+[target]
+# This must perfectly match the key in your device.toml (e.g., [components.qubit1])
+active_component = "qubit1"

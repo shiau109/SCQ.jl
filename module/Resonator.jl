@@ -5,7 +5,6 @@ module Resonator
     Base.@kwdef struct ResonatorPhyParams
         omega_r::Float64 = 6.0       # Resonator frequency (GHz)
         kappa_c::Float64 = 0.0       # Damping rate (GHz)
-        g::Float64       = 0.0       # Qubit–resonator coupling (GHz)
     end
 
     # Define the physical reality of the Driving Field
@@ -29,7 +28,7 @@ module Resonator
 
     Calculate coherent resonator field evolution.
     """
-    function coherent_resonator_field(res_phys::ResonatorPhyParams, drive_phys::DrivingPhyParams, a_0::Number, t::Float64)
+    function coherent_resonator_field(res_phys::ResonatorPhyParams, drive_phys::DrivingPhyParams, t::Real, a_0::Number=0.0)
         Delta = res_phys.omega_r - drive_phys.omega_d
         Gamma = (res_phys.kappa_c / 2.0) + (im * Delta)
         alpha_ss = (-im * drive_phys.amplitude) / Gamma

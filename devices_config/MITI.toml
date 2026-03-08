@@ -13,13 +13,13 @@ n_energy_cut = 12         # Energy basis truncation
 [resonator]
 omega_r = 7.5             # Resonator frequency (GHz)
 kappa_c = 0.00795         # Resonator decay rate (GHz)
-g = 0.12                  # Qubit–resonator coupling (GHz)
 
 [drive]
 omega_d = 7.5             # Drive frequency (GHz)
 amplitude = 0.0           # Drive amplitude (GHz)
 
 [mist]
+g = 0.12                  # Qubit–resonator coupling (GHz)
 photon_max = 1000         # Maximum photon number for sweeps
 
 [floquet]
