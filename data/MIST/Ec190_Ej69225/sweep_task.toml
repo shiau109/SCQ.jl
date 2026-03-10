@@ -1,0 +1,19 @@
+# Sweep task config for Ec=0.190 Ej=6.9225
+
+[metadata]
+experiment_name = "mist_sweep_Ec190_Ej69225"
+
+[target]
+qubit_name = "qubit1"
+resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
+
+[time]
+stop_time = 4000
+period_multiplier = 50
+
+[sweep]
+ng_length = 92
+A_length = 11
+photon_max = 800

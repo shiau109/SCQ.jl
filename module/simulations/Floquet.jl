@@ -4,7 +4,8 @@ module Floquet
     using QuantumToolbox, SparseArrays, LinearAlgebra
 
     export FloquetPhyParams, FloquetSimParams
-    export build_floquet_hamiltonian, bare_floquet_mapping, track_eigenvalues
+    export build_floquet_hamiltonian, bare_floquet_mapping, track_eigenvalues, track_eigenvalues_bare
+    export floquet_propagator, bare_propagator_mapping, track_eigenvalues_propagator
 
     # Define what a MISTSemiclassical needs, with sensible defaults
     Base.@kwdef struct FloquetPhyParams
@@ -18,7 +19,8 @@ module Floquet
     end
 
 
-function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim::FloquetSimParams; verbose=false)        """
+function build_floquet_hamiltonian(H_cpb, n_charge, omega_d, amp_d, M_floquet; verbose=false)
+        """
         Build Floquet Hamiltonian using systematic Kronecker product approach
         
         Parameters:
@@ -31,18 +33,17 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         
         Returns:
         - H_floquet: Full Floquet Hamiltonian
-        - eigenvalues: Sorted eigenvalues
         """
         
-        I_dim = sim.M_floquet * 2 + 1  # Total number of Floquet replicas
+        I_dim = M_floquet * 2 + 1  # Total number of Floquet replicas
         verbose && println("Number of Floquet replicas: ", I_dim)
         
         # Step 1: Create 1D array from -M_floquet to M_floquet
-        floquet_indices = collect(-sim.M_floquet:sim.M_floquet)
+        floquet_indices = collect(-M_floquet:M_floquet)
         verbose && println("Floquet indices: ", floquet_indices)
         
         # Step 2: Times the 1D array by omega_d
-        floquet_energies = floquet_indices * phys.omega_d
+        floquet_energies = floquet_indices * omega_d
         verbose && println("Floquet energies: ", floquet_energies ./ (2π), " GHz")
         
         # Step 3: Make this 1D array into a diagonal matrix FS
@@ -63,7 +64,7 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         # Step 6: Add coupling between Floquet replicas (drive term)
         coupling_matrix = diagm(1 => ones(I_dim-1),   # Super-diagonal: a_i,i+1 = 1
                                 -1 => ones(I_dim-1))   # Sub-diagonal: a_i+1,i = 1
-        floquet_n_charge = Qobj(coupling_matrix) * phys.amp_d/2
+        floquet_n_charge = Qobj(coupling_matrix) * amp_d/2
         n_charge_full = tensor(floquet_n_charge, n_charge)
         
         # Step 7: Sum all terms
@@ -74,6 +75,8 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         
         return H_floquet
     end
+    build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim::FloquetSimParams; verbose=false) =
+        build_floquet_hamiltonian(H_cpb, n_charge, phys.omega_d, phys.amp_d, sim.M_floquet; verbose=verbose)
 
 
     function bare_floquet_mapping(H_system, n_charge_op, omega_d, M_floquet; verbose=false)
@@ -236,6 +239,284 @@ function build_floquet_hamiltonian(H_cpb, n_charge, phys::FloquetPhyParams, sim:
         verbose && println("Final state indices: ", current_state_indices)
         
         return eigenvals_matrix, current_state_indices
+    end
+
+    function track_eigenvalues_bare(H_system, n_charge_op, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=false)
+        """
+        Track eigenvalue evolution by always comparing with bare (amp=0) eigenstates.
+        
+        Unlike track_eigenvalues which compares each step with the previous step (adiabatic),
+        this function always finds the driven eigenstate closest to the bare eigenstate.
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - n_charge_op: Charge operator in appropriate basis
+        - omega_d: Drive frequency  
+        - amp_d_list: Array of drive amplitudes
+        - M_floquet: Number of Floquet replicas
+        - initial_mapping: Initial state indices from bare_floquet_mapping
+        - verbose: Print progress
+        
+        Returns:
+        - eigenvals_matrix: Tracked eigenvalues vs drive amplitude
+        - final_state_indices: Final state mapping
+        """
+        
+        n_states_track = length(initial_mapping)
+        eigenvals_matrix = zeros(length(amp_d_list), n_states_track)
+        
+        # Get bare eigenstates (amp=0) as the fixed reference
+        H_bare = build_floquet_hamiltonian(H_system, n_charge_op,
+            FloquetPhyParams(omega_d=omega_d, amp_d=0.0),
+            FloquetSimParams(M_floquet=M_floquet), verbose=false)
+        _, ψ_bare = eigenstates(H_bare)
+        
+        # Extract the bare reference states using initial_mapping
+        ψ_ref = [ψ_bare[initial_mapping[k]] for k in 1:n_states_track]
+        
+        verbose && println("\nTracking ", n_states_track, " states (bare reference)...")
+        verbose && println("Initial mapping: ", initial_mapping)
+        
+        final_state_indices = zeros(Int, n_states_track)
+        
+        for (idx_amp, amp) in enumerate(amp_d_list)
+            # Build driven Hamiltonian
+            H_driving = build_floquet_hamiltonian(H_system, n_charge_op,
+                FloquetPhyParams(omega_d=omega_d, amp_d=amp),
+                FloquetSimParams(M_floquet=M_floquet), verbose=false)
+            λ_driving, ψ_driving = eigenstates(H_driving)
+            
+            # Always compare with bare reference states
+            for k in 1:n_states_track
+                max_overlap = 0.0
+                best_idx = 1
+                
+                for j in 1:length(ψ_driving)
+                    overlap = abs(dot(ψ_ref[k].data, ψ_driving[j].data))^2
+                    if overlap > max_overlap
+                        max_overlap = overlap
+                        best_idx = j
+                    end
+                end
+                
+                eigenvals_matrix[idx_amp, k] = real.(λ_driving[best_idx])
+                final_state_indices[k] = best_idx
+            end
+            
+            # Progress indicator
+            if verbose && (idx_amp % 50 == 0 || idx_amp == length(amp_d_list))
+                println("Progress: ", idx_amp, "/", length(amp_d_list))
+            end
+        end
+        
+        verbose && println("Tracking completed!")
+        verbose && println("Final state indices: ", final_state_indices)
+        
+        return eigenvals_matrix, final_state_indices
+    end
+
+    function floquet_propagator(H_system, n_charge_op, omega_d, amp_d; verbose=false)
+        """
+        Compute Floquet quasienergies via the propagator method.
+        
+        Builds a periodic Hamiltonian H(t) = H_system + amp_d * cos(omega_d * t) * n_charge_op,
+        evolves the identity operator over one period to get U(T, 0),
+        then diagonalizes U to extract quasienergies and Floquet modes.
+        
+        Parameters:
+        - H_system: Static system Hamiltonian
+        - n_charge_op: Charge operator (drive coupling operator)
+        - omega_d: Drive frequency
+        - amp_d: Drive amplitude
+        - verbose: Print details
+        
+        Returns:
+        - quasienergies: Floquet quasienergies (real, sorted)
+        - floquet_modes: Eigenstates of the propagator
+        - U: The one-period propagator matrix
+        """
+        
+        T = 2π / omega_d
+        
+        verbose && println("Period T = ", T, " (ω_d = ", omega_d / (2π), " GHz)")
+        verbose && println("System dimension: ", size(H_system, 1))
+        
+        # Time-dependent Hamiltonian: H_system + amp_d * cos(omega_d * t) * n_charge_op
+        drive_func(p, t) = p.amp_d * cos(p.omega_d * t)
+        H_periodic = QobjEvo((H_system, (n_charge_op, drive_func)))
+        
+        # Evolve identity operator over one period to get propagator
+        params = (omega_d = omega_d, amp_d = amp_d)
+        sol = sesolve(H_periodic, qeye_like(H_system), [0, T]; params=params, progress_bar=Val(false))
+        U = sol.states[end]
+        
+        # Diagonalize propagator
+        λ_U, ψ_U = eigenstates(U)
+        
+        # Extract quasienergies: U eigenvalue = exp(-i ε T), so ε = -angle(λ) / T
+        quasienergies = -angle.(λ_U) ./ T
+        
+        # Sort by quasienergy
+        sort_idx = sortperm(real.(quasienergies))
+        quasienergies = real.(quasienergies[sort_idx])
+        floquet_modes = ψ_U[sort_idx]
+        
+        if verbose
+            println("\nQuasienergies (GHz / 2π):")
+            for (i, ε) in enumerate(quasienergies)
+                println("  State $i: ", round(ε / (2π), digits=6), " GHz")
+            end
+        end
+        
+        return quasienergies, floquet_modes, U
+    end
+
+    function bare_propagator_mapping(H_system, n_charge_op, omega_d; verbose=false)
+        """
+        Analyze Floquet mode mapping using the propagator method.
+        
+        Analogous to bare_floquet_mapping but uses floquet_propagator instead of
+        the extended Floquet Hamiltonian. Since propagator modes live in the original
+        Hilbert space, overlaps are computed directly (no m=0 replica extraction).
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - n_charge_op: Charge operator (drive coupling operator)
+        - omega_d: Drive frequency
+        - verbose: Print details
+        
+        Returns:
+        - sys_to_floquet_idx: Mapping from system eigenstates to Floquet modes
+        - sys_to_floquet_fidelity: Fidelity of each mapping
+        - fidelity_matrix: Full fidelity matrix (n_system × n_system)
+        - quasienergies: Bare (amp=0) quasienergies
+        - floquet_modes: Bare (amp=0) Floquet modes
+        """
+        
+        # Get bare propagator eigenstates (amp=0)
+        quasienergies, floquet_modes, _ = floquet_propagator(H_system, n_charge_op, omega_d, 0.0; verbose=verbose)
+        
+        n_system_states = size(H_system, 1)
+        
+        # Get system eigenstates
+        if isa(H_system.data, Diagonal) || isdiag(H_system.data)
+            ψ_system = [basis(n_system_states, i-1) for i in 1:n_system_states]
+            verbose && println("Using diagonal system - created basis states")
+        else
+            _, ψ_system = eigenstates(H_system)
+            verbose && println("Using non-diagonal system - computed eigenstates")
+        end
+        
+        # Build fidelity matrix: direct overlap (no replica extraction needed)
+        fidelity_matrix = zeros(n_system_states, n_system_states)
+        for i in 1:n_system_states
+            for j in 1:n_system_states
+                fidelity_matrix[i, j] = abs(dot(ψ_system[i].data, floquet_modes[j].data))^2
+            end
+        end
+        
+        # Find best mappings
+        sys_to_floquet_idx = zeros(Int, n_system_states)
+        sys_to_floquet_fidelity = zeros(n_system_states)
+        for i in 1:n_system_states
+            max_fidelity, best_j = findmax(fidelity_matrix[i, :])
+            sys_to_floquet_idx[i] = best_j
+            sys_to_floquet_fidelity[i] = max_fidelity
+        end
+        
+        if verbose
+            println("\n=== Propagator State Mapping Results ===")
+            println("System Index | Floquet Mode | Fidelity")
+            println("-------------|--------------|----------")
+            for i in 1:min(10, n_system_states)
+                println("     $i      |       $(sys_to_floquet_idx[i])       | $(round(sys_to_floquet_fidelity[i], digits=4))")
+            end
+        end
+        
+        return sys_to_floquet_idx, sys_to_floquet_fidelity, fidelity_matrix, quasienergies, floquet_modes
+    end
+
+    function track_eigenvalues_propagator(H_system, n_charge_op, omega_d, amp_d_list, initial_mapping; verbose=false)
+        """
+        Track eigenvalue evolution using the propagator method (adiabatic step-by-step).
+        
+        Same logic as track_eigenvalues, but uses floquet_propagator instead of
+        the extended Floquet Hamiltonian to obtain eigenstates at each amplitude.
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - n_charge_op: Charge operator (drive coupling operator)
+        - omega_d: Drive frequency
+        - amp_d_list: Array of drive amplitudes
+        - initial_mapping: Mapping from system states to propagator states (from bare_propagator_mapping)
+        - verbose: Print progress
+        
+        Returns:
+        - eigenvals_matrix: Tracked quasienergies vs drive amplitude
+        - tracked_modes: List of tracked Floquet modes, tracked_modes[i][k] is the k-th tracked state at amp_d_list[i]
+        - final_state_indices: Final state mapping
+        """
+        
+        n_states_track = length(initial_mapping)
+        eigenvals_matrix = zeros(length(amp_d_list), n_states_track)
+        tracked_modes = Vector{Vector{Any}}()
+        
+        # Initialize tracking from initial_mapping
+        current_state_indices = copy(initial_mapping)
+        ψ_prev = nothing
+        
+        verbose && println("\nTracking ", n_states_track, " states (propagator method)...")
+        
+        for (idx_amp, amp) in enumerate(amp_d_list)
+            # Get quasienergies and modes from propagator
+            λ_driving, ψ_driving, _ = floquet_propagator(H_system, n_charge_op, omega_d, amp; verbose=false)
+            
+            if idx_amp == 1
+                # First iteration: use initial mapping
+                for k in 1:n_states_track
+                    eigenvals_matrix[idx_amp, k] = λ_driving[current_state_indices[k]]
+                end
+                ψ_prev = ψ_driving
+            else
+                # Track by maximum overlap
+                new_state_indices = zeros(Int, n_states_track)
+                
+                for k in 1:n_states_track
+                    prev_state = ψ_prev[current_state_indices[k]]
+                    
+                    # Find best overlap
+                    max_overlap = 0.0
+                    best_idx = current_state_indices[k]
+                    
+                    for j in 1:length(ψ_driving)
+                        overlap = abs(dot(prev_state.data, ψ_driving[j].data))^2
+                        if overlap > max_overlap
+                            max_overlap = overlap
+                            best_idx = j
+                        end
+                    end
+                    
+                    new_state_indices[k] = best_idx
+                    eigenvals_matrix[idx_amp, k] = real.(λ_driving[best_idx])
+                end
+                
+                current_state_indices = new_state_indices
+                ψ_prev = ψ_driving
+            end
+            
+            # Store tracked modes in the same order as eigenvals_matrix columns
+            push!(tracked_modes, [ψ_driving[current_state_indices[k]] for k in 1:n_states_track])
+            
+            # Progress indicator
+            if verbose && (idx_amp % 50 == 0 || idx_amp == length(amp_d_list))
+                println("Progress: ", idx_amp, "/", length(amp_d_list))
+            end
+        end
+        
+        verbose && println("Tracking completed!")
+        verbose && println("Final state indices: ", current_state_indices)
+        
+        return eigenvals_matrix, tracked_modes, current_state_indices
     end
 
 end

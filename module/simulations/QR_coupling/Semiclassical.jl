@@ -3,9 +3,10 @@ module MISTSemiclassical
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
     export lab_frame_simulation, rwa_simulation
-    export analyze_adiabatic_evolution, get_RWA_dressed_states
+    export analyze_adiabatic_evolution, analyze_floquet_evolution, get_RWA_dressed_states
     export photon_to_drive_coeff, drive_coeff_to_photon
     export get_diagonal_elements
+    export dispersive_term, dispersive_shift
 
 
 
@@ -25,32 +26,7 @@ module MISTSemiclassical
 
         return H_rot_static_data
     end
-    # ==============================================================================
-    # 2. DRESSED STATE SOLVER (Low Level)
-    # ==============================================================================
 
-
-    # function get_RWA_coupling_matrix_google( charge_op, g, alpha, phase )
-    #     n_ref = charge_op.data[1, 2]
-    #     # Handle both Qobj and regular matrices
-    #     if isa(charge_op, Qobj)
-    #         matrix = charge_op.data
-    #     else
-    #         matrix = charge_op
-    #     end
-        
-    #     # Create a zero matrix of the same size
-    #     result = zeros(eltype(matrix), size(matrix))
-
-    #     N = size(charge_op, 1)
-    #     norm_factor = n_ref*g*exp(im*phase)*alpha/abs(alpha)
-
-    #     for k in 0:(N-2)
-    #         scaling = real(sqrt(abs2(alpha) - k))
-    #         result[k, k+i] = matrix[k, k+i]*norm_factor*scaling
-    #         result[k+i, k] = matrix[k+i, k]*norm_factor*scaling
-    #     end
-    #     return result
 
     function get_RWA_dressed_states(H_static_data, charge_op, q_drive_val, vecs_prev)
         """
@@ -149,6 +125,59 @@ module MISTSemiclassical
     end
 
     # ==============================================================================
+    # 3b. FLOQUET TRAJECTORY ANALYZER
+    # ==============================================================================
+
+    function analyze_floquet_evolution(sol, drive, tracked_modes; lab_sol=true)
+        """
+        Reconstruct dressed state populations using pre-computed Floquet modes.
+
+        Projects the simulation state onto Floquet modes from
+        Floquet.track_eigenvalues_propagator. Assumes sol.states, tracked_modes,
+        and the amplitude list share the same time grid (same length, same ordering).
+
+        Arguments:
+        - sol: Simulation result (from sesolve), same length as tracked_modes
+        - drive: DrivingPhyParams (.omega_d)
+        - tracked_modes: From track_eigenvalues_propagator.
+                         tracked_modes[i][k] = k-th tracked mode at time step i
+        - lab_sol: If true, rotate state from lab frame to driving frame
+
+        Returns:
+        - pop_dressed: Matrix [n_steps × n_modes] of dressed populations
+        """
+        n_steps = length(sol.states)
+        t_list = sol.times[1:n_steps]
+
+        dim = length(tracked_modes[1][1].data)
+        n_modes = length(tracked_modes[1])
+        omega_d = drive.omega_d
+
+        pop_dressed = zeros(Float64, n_steps, n_modes)
+
+        for i in 1:n_steps
+            t = t_list[i]
+
+            # 1. Get Floquet modes at this time step
+            modes = tracked_modes[i]
+
+            # 2. Get state vector (optionally rotate to driving frame)
+            if lab_sol
+                psi_vec = rotate_state_vec(sol.states[i].data, omega_d * t, dim)
+            else
+                psi_vec = sol.states[i].data
+            end
+
+            # 3. Project onto Floquet modes
+            for k in 1:n_modes
+                pop_dressed[i, k] = abs2(dot(modes[k].data, psi_vec))
+            end
+        end
+
+        return pop_dressed
+    end
+
+    # ==============================================================================
     # 4. SIMULATION HELPERS
     # ==============================================================================
 
@@ -239,5 +268,29 @@ module MISTSemiclassical
             return result
         end
     end
+
+    """
+        dispersive_term(λ, n_charge, i, j, omega)
+
+    Compute the dispersive coupling term:
+        ω_ij * |n_charge[i,j]|² / (ω² - ω_ij²)
+    where ω_ij = λ[j] - λ[i].
+    """
+    function dispersive_term(λ, n_charge, i::Int, j::Int, omega::Real, g::Real)
+        ω_ij = λ[j] - λ[i]
+        return 2*ω_ij * abs2(g* n_charge[i, j]) / (omega^2 - ω_ij^2)
+    end
+
+    """
+        dispersive_shift(λ, n_charge, i, omega)
+
+    Sum the dispersive coupling term over all j ≠ i:
+        Σ_j  ω_ij * |n_charge[i,j]|² / (ω² - ω_ij²)
+    """
+    function dispersive_shift(λ, n_charge, i::Int, omega::Real, g::Real)
+        return sum(dispersive_term(λ, n_charge, i, j, omega, g) for j in 1:length(λ))
+    end
+
+
 
 end

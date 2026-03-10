@@ -1,33 +1,55 @@
 # Ec=0.190 Ej=7.1225 parameter set
+# All frequencies in GHz, times in ns
 
-[transmon]
-Ec = 0.190
-Ej = 7.1225
-ng = 0.2
+# ==========================================
+# SYSTEM COMPONENTS
+# ==========================================
 
-[transmon_sim]
-n_charge_cut = 30
-n_energy_cut = 12
+[components.qubit1]
+type = "transmon"
 
-[resonator]
-omega_r = 4.91235
-kappa_c = 0.0006
+    [components.qubit1.physicsParams]
+    Ec = 0.190
+    Ej = 7.1225
+    ng = 0.2
 
-[drive]
-omega_d = 4.91225
-amplitude = 0.0
+    [components.qubit1.simParams]
+    n_charge_cut = 30
+    n_energy_cut = 12
 
-[mist]
-g = 0.0235
-photon_max = 800
 
-[floquet]
-M_floquet = 20
-coeff_step = 0.020
+[components.res1]
+type = "resonator"
 
-[time]
-stop_time = 4000
-period_multiplier = 50
+    [components.res1.physicsParams]
+    omega = 4.91235
+    kappa_c = 0.0006
+
+
+# ==========================================
+# INTERACTIONS
+# ==========================================
+
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+
+    [interactions.q1_r1_coupling.physicsParams]
+    g = 0.0235
+
+
+# ==========================================
+# DRIVES
+# ==========================================
+
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+
+    [drives.res1_microwave.physicsParams]
+    amplitude = 0.0
+    omega_d = 4.91225
 
 
 

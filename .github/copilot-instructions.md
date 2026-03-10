@@ -49,7 +49,8 @@ SCQ.jl/
 │   │   ├── Driving.jl           ← Driving field parameter struct
 │   │   └── DuffingOscillator.jl ← Duffing (Fock-basis) transmon approximation
 │   └── simulations/             ← Simulation method modules
-│       ├── MISTSemiclassical.jl ← MIST semiclassical simulation & analysis
+│       ├── QR_coupling/         ← Qubit–resonator coupling simulations
+│       │   └── Semiclassical.jl ← MIST semiclassical simulation & analysis
 │       ├── Floquet.jl           ← Floquet–Fourier Hamiltonian & eigenvalue tracking
 │       └── ParametricDrive.jl   ← Parametric / flux-modulated drives
 │
@@ -220,7 +221,7 @@ See **§4.5** for the Device + Task config format and examples.
 ### `Driving.jl`
 - **Struct:** `DrivingPhyParams` (omega_d, amplitude)
 
-### `MISTSemiclassical.jl`
+### `QR_coupling/Semiclassical.jl`
 - **No struct** — uses `CouplingPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.
 - **Key functions:**
   - `lab_frame_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → time-dependent Schrödinger evolution
@@ -273,7 +274,7 @@ See **§4.5** for the Device + Task config format and examples.
   include("module/components/Resonator.jl")
   include("module/components/Coupling.jl")
   include("module/components/Driving.jl")
-  include("module/simulations/MISTSemiclassical.jl")
+  include("module/simulations/QR_coupling/Semiclassical.jl")
   include("module/SimulationConfig.jl")
   using .Transmon, .Resonator, .Coupling, .Driving, .MISTSemiclassical, .SimulationConfig
 

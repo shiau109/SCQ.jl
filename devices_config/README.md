@@ -39,7 +39,7 @@ sim    = TransmonSimParams(; cfg.transmon_sim...)
 # Include all needed physics modules
 include("module/Transmon.jl")
 include("module/Resonator.jl")
-include("module/MISTSemiclassical.jl")
+include("module/simulations/QR_coupling/Semiclassical.jl")
 include("module/Floquet.jl")
 include("module/SimulationConfig.jl")
 using .Transmon, .Resonator, .MISTSemiclassical, .Floquet, .SimulationConfig

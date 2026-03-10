@@ -2,7 +2,7 @@ module SimulationConfig
 
 using TOML
 
-export load_device_config, load_eigenstate_config, load_floquet_config, load_mist_semiclassical_config, load_mist_sweep_config
+export load_device_config, load_eigenstate_config, load_floquet_config, load_propagator_config, load_mist_semiclassical_config, load_mist_sweep_config
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -214,7 +214,7 @@ function load_floquet_config(device_path::String, task_path::String)
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
 
     floquet_params = Dict{Symbol,Any}()
-    for section_name in ("size", "sweep")
+    for section_name in ("size", "sweep", "state_mapping")
         if haskey(task, section_name)
             for (k, v) in task[section_name]
                 floquet_params[Symbol(k)] = v
@@ -324,6 +324,56 @@ function load_mist_sweep_config(device_path::String, task_path::String)
     end
 
     return (; metadata, qubit, resonator, coupling, drive, time=time_params, sweep=sweep_params)
+end
+
+"""
+    load_propagator_config(device_path, task_path) → NamedTuple
+
+Load a Floquet propagator task. Returns:
+- `metadata`, `qubit`, `resonator`, `coupling`, `drive`
+- `propagator`: (n_steps, coeff_step, ...)
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "propagator_spectrum"
+
+[target]
+qubit_name = "qubit1"
+resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
+
+[sweep]
+coeff_step = 0.0628
+
+[propagator]
+n_steps = 1000
+```
+"""
+function load_propagator_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    target_sec = task["target"]
+    qubit     = dev.components[Symbol(target_sec["qubit_name"])]
+    resonator = dev.components[Symbol(target_sec["resonator_name"])]
+    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
+    drive     = dev.drives[Symbol(target_sec["drive_name"])]
+
+    prop_params = Dict{Symbol,Any}()
+    for section_name in ("sweep", "propagator")
+        if haskey(task, section_name)
+            for (k, v) in task[section_name]
+                prop_params[Symbol(k)] = v
+            end
+        end
+    end
+    propagator = NamedTuple{Tuple(keys(prop_params))}(Tuple(values(prop_params)))
+
+    return (; metadata, qubit, resonator, coupling, drive, propagator)
 end
 
 # ═══════════════════════════════════════════════════════════════════════

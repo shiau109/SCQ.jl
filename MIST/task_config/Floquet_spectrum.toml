@@ -15,8 +15,10 @@ drive_name = "res1_microwave"
 
 
 [size]
-M_floquet = 3            # Floquet harmonics: -M to +M
+M_floquet = 12            # Floquet harmonics: -M to +M
 
 [sweep]
-coeff_step = 0.020        # Amplitude sweep step (GHz)
-photon_max = 1000         # Maximum photon number for sweep range
+coeff_step = 0.0628       # Amplitude sweep step (GHz)
+
+[state_mapping]
+reference = "adiabatic"

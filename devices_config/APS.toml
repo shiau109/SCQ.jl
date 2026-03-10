@@ -9,21 +9,21 @@
 type = "transmon"
 
     [components.qubit1.physicsParams]
-    Ec = 0.2020               # Charging energy (GHz)
-    Ej = 6.721                # Josephson energy (GHz)
-    ng = 0.2                  # Gate charge (dimensionless)
+    Ec = 1.269               # Charging energy (GHz)
+    Ej = 42.23                # Josephson energy (GHz)
+    ng = 0                  # Gate charge (dimensionless)
 
     [components.qubit1.simParams]
     n_charge_cut = 30         # Charge basis: -N to +N
-    n_energy_cut = 8          # Energy basis truncation
+    n_energy_cut = 12          # Energy basis truncation
 
 
 [components.res1]
 type = "resonator"
 
     [components.res1.physicsParams]
-    omega = 4.91235           # Bare frequency (GHz)
-    kappa_c = 0.0006          # Resonator decay rate (GHz)
+    omega = 30.8650           # Bare frequency (GHz)
+    kappa_c = 0.003770          # Resonator decay rate (GHz)
 
 
 # ==========================================
@@ -36,7 +36,7 @@ target_1 = "qubit1"
 target_2 = "res1"
 
     [interactions.q1_r1_coupling.physicsParams]
-    g = 0.0235                # Transverse coupling strength (GHz)
+    g = 0.14765                # Transverse coupling strength (GHz)
 
 
 # ==========================================
@@ -48,8 +48,8 @@ type = "driving"
 target = "res1"
 
     [drives.res1_microwave.physicsParams]
-    amplitude = 1.0           # Drive strength epsilon (GHz)
-    omega_d = 4.91225         # Drive frequency (GHz)
+    amplitude = 0.1           # Drive strength epsilon (GHz)
+    omega_d = 30.8645         # Drive frequency (GHz)
 
 
 

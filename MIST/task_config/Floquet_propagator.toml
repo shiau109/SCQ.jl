@@ -1,0 +1,20 @@
+# ==========================================
+# EXPERIMENT CONFIGURATION — Propagator Method
+# Focus: (single qubit)
+# ==========================================
+
+[metadata]
+experiment_name = "propagator_spectrum"
+
+[target]
+# This must perfectly match the key in your device.toml (e.g., [components.qubit1])
+qubit_name = "qubit1"
+resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
+
+[sweep]
+coeff_step = 0.0628       # Amplitude sweep step (GHz)
+
+[propagator]
+n_steps = 1000            # Number of time steps for propagator integration
