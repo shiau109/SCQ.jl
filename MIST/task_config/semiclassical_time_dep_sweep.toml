@@ -19,6 +19,6 @@ stop_time = 4000          # Total simulation time (ns)
 period_multiplier = 50    # Time steps per period multiplier
 
 [sweep]
-ng_length = 10          # Total simulation time (ns)
-A_length = 50    # Time steps per period multiplier
+ng_length = 184          # Total simulation time (ns)
+A_length = 41    # Time steps per period multiplier
 photon_max = 1000
