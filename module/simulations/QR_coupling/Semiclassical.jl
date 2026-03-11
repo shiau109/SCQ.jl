@@ -128,19 +128,24 @@ module MISTSemiclassical
     # 3b. FLOQUET TRAJECTORY ANALYZER
     # ==============================================================================
 
-    function analyze_floquet_evolution(sol, drive, tracked_modes; lab_sol=true)
+    function analyze_floquet_evolution(sol, drive, tracked_modes, amp_d_grid, coupling, alpha_func)
         """
         Reconstruct dressed state populations using pre-computed Floquet modes.
 
         Projects the simulation state onto Floquet modes from
-        Floquet.track_eigenvalues_propagator. Assumes sol.states, tracked_modes,
-        and the amplitude list share the same time grid (same length, same ordering).
+        Floquet.track_eigenvalues_propagator. The tracked_modes are computed on
+        a uniform amplitude grid (amp_d_grid), and at each time step the correct
+        mode set is selected by finding the nearest grid point to the current
+        drive amplitude amp_d(t) = |α(t)| × 2g.
 
         Arguments:
-        - sol: Simulation result (from sesolve), same length as tracked_modes
+        - sol: Simulation result (from sesolve)
         - drive: DrivingPhyParams (.omega_d)
-        - tracked_modes: From track_eigenvalues_propagator.
-                         tracked_modes[i][k] = k-th tracked mode at time step i
+        - tracked_modes: From track_eigenvalues_propagator on a linear grid.
+                         tracked_modes[i][k] = k-th tracked mode at amp_d_grid[i]
+        - amp_d_grid: The linear amplitude grid used to compute tracked_modes
+        - coupling: CouplingPhyParams (.g)
+        - alpha_func: Function α(t) returning the complex coherent field amplitude
         - lab_sol: If true, rotate state from lab frame to driving frame
 
         Returns:
@@ -158,15 +163,13 @@ module MISTSemiclassical
         for i in 1:n_steps
             t = t_list[i]
 
-            # 1. Get Floquet modes at this time step
-            modes = tracked_modes[i]
+            # 1. Compute current drive amplitude and find nearest grid index
+            amp_d_now = abs(alpha_func(t)) * 2 * coupling.g
+            idx = argmin(abs.(collect(amp_d_grid) .- amp_d_now))
+            modes = tracked_modes[idx]
 
             # 2. Get state vector (optionally rotate to driving frame)
-            if lab_sol
-                psi_vec = rotate_state_vec(sol.states[i].data, omega_d * t, dim)
-            else
-                psi_vec = sol.states[i].data
-            end
+            psi_vec = sol.states[i].data
 
             # 3. Project onto Floquet modes
             for k in 1:n_modes

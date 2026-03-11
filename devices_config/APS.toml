@@ -48,7 +48,7 @@ type = "driving"
 target = "res1"
 
     [drives.res1_microwave.physicsParams]
-    amplitude = 0.1           # Drive strength epsilon (GHz)
+    amplitude = 0.06           # Drive strength epsilon (GHz)
     omega_d = 30.8645         # Drive frequency (GHz)
 
 

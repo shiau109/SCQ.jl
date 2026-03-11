@@ -1,0 +1,53 @@
+# Test Device Configuration — New Nested Format
+# All frequencies in GHz, times in ns
+
+# ==========================================
+# SYSTEM COMPONENTS
+# ==========================================
+
+[components.qubit1]
+type = "transmon"
+
+    [components.qubit1.physicsParams]
+    Ec = 1.256                 # Charging energy (GHz)
+    Ej = 42.725                 # Josephson energy (GHz)
+    ng = 0.5                  # Gate charge (dimensionless)
+
+    [components.qubit1.simParams]
+    n_charge_cut = 25         # Charge basis: -N to +N
+    n_energy_cut = 6          # Energy basis truncation
+
+
+[components.res1]
+type = "resonator"
+
+    [components.res1.physicsParams]
+    omega = 30.863          # Bare frequency (GHz)
+    kappa_c = 0.018849          # Resonator decay rate (GHz)
+
+
+# ==========================================
+# INTERACTIONS (Couplings)
+# ==========================================
+
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+
+    [interactions.q1_r1_coupling.physicsParams]
+    g = 0.18849                # Transverse coupling strength (GHz)
+
+
+# ==========================================
+# DRIVES (Time-Dependent Terms)
+# ==========================================
+
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+
+    [drives.res1_microwave.physicsParams]
+    amplitude = 1.0           # Drive strength epsilon (GHz)
+    omega_d =  30.863          # Drive frequency (GHz)
+

@@ -19,7 +19,7 @@ module Floquet
     end
 
 
-function build_floquet_hamiltonian(H_cpb, n_charge, omega_d, amp_d, M_floquet; verbose=false)
+    function build_floquet_hamiltonian(H_cpb, n_charge, omega_d, amp_d, M_floquet; verbose=false)
         """
         Build Floquet Hamiltonian using systematic Kronecker product approach
         

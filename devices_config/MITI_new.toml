@@ -1,0 +1,64 @@
+# Ionization Device Configuration — New Nested Format
+# All frequencies in GHz, times in ns
+
+# ==========================================
+# SYSTEM COMPONENTS
+# ==========================================
+
+[components.qubit1]
+type = "transmon"
+
+    [components.qubit1.physicsParams]
+    Ec = 1.3823               # Charging energy (GHz)
+    Ej = 152.053                # Josephson energy (GHz)
+    ng = 0                  # Gate charge (dimensionless)
+
+    [components.qubit1.simParams]
+    n_charge_cut = 25         # Charge basis: -N to +N
+    n_energy_cut = 12          # Energy basis truncation
+
+
+[components.res1]
+type = "resonator"
+
+    [components.res1.physicsParams]
+    omega = 47.1238           # Bare frequency (GHz)
+    kappa_c = 0.05          # Resonator decay rate (GHz)
+
+
+# ==========================================
+# INTERACTIONS (Couplings)
+# ==========================================
+
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+
+    [interactions.q1_r1_coupling.physicsParams]
+    g = 0.75398                # Transverse coupling strength (GHz)
+
+
+# ==========================================
+# DRIVES (Time-Dependent Terms)
+# ==========================================
+
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+
+    [drives.res1_microwave.physicsParams]
+    amplitude = 0.25           # Drive strength epsilon (GHz)
+    omega_d = 47.1238         # Drive frequency (GHz)
+
+
+
+
+
+
+
+
+
+
+
+

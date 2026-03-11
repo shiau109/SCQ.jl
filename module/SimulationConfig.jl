@@ -2,7 +2,7 @@ module SimulationConfig
 
 using TOML
 
-export load_device_config, load_eigenstate_config, load_floquet_config, load_propagator_config, load_mist_semiclassical_config, load_mist_sweep_config
+export load_device_config, load_eigenstate_config, load_mist_config
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -177,161 +177,15 @@ function load_eigenstate_config(device_path::String, task_path::String)
 end
 
 """
-    load_floquet_config(device_path, task_path) → NamedTuple
+    load_mist_config(device_path, task_path) → NamedTuple
 
-Load a Floquet spectrum task. Returns:
-- `metadata`, `qubit`, `resonator`, `coupling`, `drive`
-- `floquet`: (M_floquet, coeff_step, ...)
-
-## Task TOML format
-```toml
-[metadata]
-experiment_name = "simple_sim"
-
-[target]
-qubit_name = "qubit1"
-resonator_name = "res1"
-coupling_name = "q1_r1_coupling"
-drive_name = "res1_microwave"
-
-[size]
-M_floquet = 3
-
-[sweep]
-coeff_step = 0.020
-```
-"""
-function load_floquet_config(device_path::String, task_path::String)
-    dev  = load_device_config(device_path)
-    task = TOML.parsefile(task_path)
-
-    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
-
-    target_sec = task["target"]
-    qubit     = dev.components[Symbol(target_sec["qubit_name"])]
-    resonator = dev.components[Symbol(target_sec["resonator_name"])]
-    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
-    drive     = dev.drives[Symbol(target_sec["drive_name"])]
-
-    floquet_params = Dict{Symbol,Any}()
-    for section_name in ("size", "sweep", "state_mapping")
-        if haskey(task, section_name)
-            for (k, v) in task[section_name]
-                floquet_params[Symbol(k)] = v
-            end
-        end
-    end
-    floquet = NamedTuple{Tuple(keys(floquet_params))}(Tuple(values(floquet_params)))
-
-    return (; metadata, qubit, resonator, coupling, drive, floquet)
-end
-
-"""
-    load_mist_semiclassical_config(device_path, task_path) → NamedTuple
-
-Load a MIST semiclassical time-dependent task. Returns:
-- `metadata`, `qubit`, `resonator`, `coupling`, `drive`
-- `time`: (stop_time, period_multiplier, ...)
-
-## Task TOML format
-```toml
-[metadata]
-experiment_name = "simple_sim"
-
-[target]
-qubit_name = "qubit1"
-resonator_name = "res1"
-coupling_name = "q1_r1_coupling"
-drive_name = "res1_microwave"
-
-[time]
-stop_time = 4000
-period_multiplier = 50
-```
-"""
-function load_mist_semiclassical_config(device_path::String, task_path::String)
-    dev  = load_device_config(device_path)
-    task = TOML.parsefile(task_path)
-
-    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
-
-    target_sec = task["target"]
-    qubit     = dev.components[Symbol(target_sec["qubit_name"])]
-    resonator = dev.components[Symbol(target_sec["resonator_name"])]
-    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
-    drive     = dev.drives[Symbol(target_sec["drive_name"])]
-
-    time_params = if haskey(task, "time")
-        _dict_to_namedtuple(task["time"])
-    else
-        nothing
-    end
-
-    return (; metadata, qubit, resonator, coupling, drive, time=time_params)
-end
-
-"""
-    load_mist_sweep_config(device_path, task_path) → NamedTuple
-
-Load a MIST semiclassical 2D sweep task. Returns:
-- `metadata`, `qubit`, `resonator`, `coupling`, `drive`
-- `time`: (stop_time, period_multiplier, ...)
-- `sweep`: (ng_length, A_length, photon_max, ...)
-
-## Task TOML format
-```toml
-[metadata]
-experiment_name = "simple_sim"
-
-[target]
-qubit_name = "qubit1"
-resonator_name = "res1"
-coupling_name = "q1_r1_coupling"
-drive_name = "res1_microwave"
-
-[time]
-stop_time = 4000
-period_multiplier = 50
-
-[sweep]
-ng_length = 184
-A_length = 41
-photon_max = 1000
-```
-"""
-function load_mist_sweep_config(device_path::String, task_path::String)
-    dev  = load_device_config(device_path)
-    task = TOML.parsefile(task_path)
-
-    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
-
-    target_sec = task["target"]
-    qubit     = dev.components[Symbol(target_sec["qubit_name"])]
-    resonator = dev.components[Symbol(target_sec["resonator_name"])]
-    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
-    drive     = dev.drives[Symbol(target_sec["drive_name"])]
-
-    time_params = if haskey(task, "time")
-        _dict_to_namedtuple(task["time"])
-    else
-        nothing
-    end
-
-    sweep_params = if haskey(task, "sweep")
-        _dict_to_namedtuple(task["sweep"])
-    else
-        nothing
-    end
-
-    return (; metadata, qubit, resonator, coupling, drive, time=time_params, sweep=sweep_params)
-end
-
-"""
-    load_propagator_config(device_path, task_path) → NamedTuple
-
-Load a Floquet propagator task. Returns:
-- `metadata`, `qubit`, `resonator`, `coupling`, `drive`
-- `propagator`: (n_steps, coeff_step, ...)
+Unified loader for all MIST tasks (Floquet spectrum, time-dependent, sweep).
+Returns a consistent shape with `nothing` for absent optional sections:
+- `metadata`: experiment metadata
+- `qubit`, `resonator`, `coupling`, `drive`: device components
+- `mist`: (method, coeff_step, reference, Shirley, propagator)
+- `time`: (stop_time, period_multiplier) or `nothing`
+- `sweep`: (ng_length, A_length, photon_max) or `nothing`
 
 ## Task TOML format
 ```toml
@@ -344,14 +198,28 @@ resonator_name = "res1"
 coupling_name = "q1_r1_coupling"
 drive_name = "res1_microwave"
 
-[sweep]
-coeff_step = 0.0628
+[MIST]
+method = "propagator"       # "propagator" or "Shirley"
+coeff_step = 0.0628          # Amplitude sweep step (GHz)
+reference = "adiabatic"      # "adiabatic" or "bare"
 
-[propagator]
-n_steps = 1000
+[MIST.Shirley]
+M_replicas = 12              # Only needed when method = "Shirley"
+
+[MIST.propagator]
+n_steps = 1000               # Only needed when method = "propagator"
+
+[time]                        # Optional — needed for time-dependent sims
+stop_time = 4000
+period_multiplier = 50
+
+[sweep]                       # Optional — if absent, single-point run
+ng_length = 92
+A_length = 20
+photon_max = 1000
 ```
 """
-function load_propagator_config(device_path::String, task_path::String)
+function load_mist_config(device_path::String, task_path::String)
     dev  = load_device_config(device_path)
     task = TOML.parsefile(task_path)
 
@@ -363,17 +231,25 @@ function load_propagator_config(device_path::String, task_path::String)
     coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
 
-    prop_params = Dict{Symbol,Any}()
-    for section_name in ("sweep", "propagator")
-        if haskey(task, section_name)
-            for (k, v) in task[section_name]
-                prop_params[Symbol(k)] = v
-            end
-        end
+    # --- [MIST] section ---
+    mist_sec = task["MIST"]
+    mist_params = Dict{Symbol,Any}()
+    # Collect shared (scalar) params — skip sub-tables
+    for (k, v) in mist_sec
+        v isa Dict || (mist_params[Symbol(k)] = v)
     end
-    propagator = NamedTuple{Tuple(keys(prop_params))}(Tuple(values(prop_params)))
+    # Method-specific sub-tables
+    mist_params[:Shirley] = haskey(mist_sec, "Shirley") ?
+        _dict_to_namedtuple(mist_sec["Shirley"]) : nothing
+    mist_params[:propagator] = haskey(mist_sec, "propagator") ?
+        _dict_to_namedtuple(mist_sec["propagator"]) : nothing
+    mist = NamedTuple{Tuple(keys(mist_params))}(Tuple(values(mist_params)))
 
-    return (; metadata, qubit, resonator, coupling, drive, propagator)
+    # --- Optional sections ---
+    time_params = haskey(task, "time") ? _dict_to_namedtuple(task["time"]) : nothing
+    sweep_params = haskey(task, "sweep") ? _dict_to_namedtuple(task["sweep"]) : nothing
+
+    return (; metadata, qubit, resonator, coupling, drive, mist, time=time_params, sweep=sweep_params)
 end
 
 # ═══════════════════════════════════════════════════════════════════════

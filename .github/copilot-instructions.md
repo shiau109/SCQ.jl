@@ -141,10 +141,18 @@ Each component's `type` field maps to a struct in `module/components/`:
 - `"driving"` → `DrivingPhyParams`
 
 #### Task Config (`*/task_config/*.toml`)
-Specifies simulation method parameters and which device components to use:
+Specifies simulation method parameters and which device components to use.
+
+**Single-component tasks** (e.g., eigenstate) use `active_component`:
+```toml
+[target]
+active_component = "qubit1"
+```
+
+**MIST tasks** use a unified config covering Shirley & propagator methods, spectrum & time-dep sims, with/without sweep:
 ```toml
 [metadata]
-experiment_name = "simple_sim"
+experiment_name = "propagator_spectrum"
 
 [target]
 qubit_name = "qubit1"
@@ -152,15 +160,25 @@ resonator_name = "res1"
 coupling_name = "q1_r1_coupling"
 drive_name = "res1_microwave"
 
-[time]
+[MIST]
+method = "propagator"       # "propagator" or "Shirley"
+coeff_step = 0.0628          # Amplitude sweep step (GHz)
+reference = "adiabatic"      # "adiabatic" or "bare"
+
+[MIST.Shirley]
+M_replicas = 12              # Only needed when method = "Shirley"
+
+[MIST.propagator]
+n_steps = 1000               # Only needed when method = "propagator"
+
+[time]                        # Optional — needed for time-dependent sims
 stop_time = 4000
 period_multiplier = 50
-```
 
-Single-component tasks use `active_component` instead:
-```toml
-[target]
-active_component = "qubit1"
+[sweep]                       # Optional — if absent, single-point run
+ng_length = 92
+A_length = 20
+photon_max = 1000
 ```
 
 #### Config Loader Architecture
@@ -168,9 +186,8 @@ active_component = "qubit1"
 - `load_device_config(path)` — generic device parser, returns nested NamedTuples.
 - **Task-specific loaders** combine device + task config, extracting only relevant components:
   - `load_eigenstate_config(device_path, task_path)` — single component
-  - `load_floquet_config(device_path, task_path)` — qubit, resonator, coupling, drive + Floquet params
-  - `load_mist_semiclassical_config(device_path, task_path)` — qubit, resonator, coupling, drive + time params
-- Each returns a task-specific NamedTuple. No unit conversion.
+  - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, mist, time?, sweep?)
+- Each returns a NamedTuple. No unit conversion. Optional sections are `nothing` when absent.
 
 #### Notebook Usage Pattern
 ```julia
@@ -184,12 +201,16 @@ t_sim    = TransmonSimParams(; cfg.component.simParams...)
 ```
 
 ```julia
-cfg = load_mist_semiclassical_config("devices_config/new_device.toml", "MIST/task_config/semiclassical_time_dep.toml")
+cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_merge_task.toml")
 t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
 res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
 coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
 drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
+cfg.mist.method       # "propagator" or "Shirley"
+cfg.mist.coeff_step   # amplitude sweep step
+cfg.time              # NamedTuple or nothing
+cfg.sweep             # NamedTuple or nothing
 ```
 
 ### 4.4 Typical TOML Config Structure
@@ -249,8 +270,7 @@ See **§4.5** for the Device + Task config format and examples.
 - **Key functions:**
   - `load_device_config(file)` → NamedTuple with `components`, `interactions`, `drives`
   - `load_eigenstate_config(device, task)` → single-component task config
-  - `load_floquet_config(device, task)` → Floquet task config (qubit, resonator, coupling, drive + floquet params)
-  - `load_mist_semiclassical_config(device, task)` → MIST task config (qubit, resonator, coupling, drive + time params)
+  - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, mist, time?, sweep?)
   - `print_device_config(cfg)` — pretty-print device config
   - `list_configs(dir)` — list `.toml` files
 - **Converting to physics structs** — done in notebook code via Julia splatting:
@@ -278,12 +298,14 @@ See **§4.5** for the Device + Task config format and examples.
   include("module/SimulationConfig.jl")
   using .Transmon, .Resonator, .Coupling, .Driving, .MISTSemiclassical, .SimulationConfig
 
-  cfg = load_mist_semiclassical_config("devices_config/new_device.toml", "MIST/task_config/semiclassical_time_dep.toml")
+  cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_merge_task.toml")
   print_device_config(load_device_config("devices_config/new_device.toml"))
   t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
   res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
   coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
   drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
+  cfg.mist.method       # "propagator" or "Shirley"
+  cfg.mist.coeff_step   # amplitude sweep step
   ```
 
 ### `MIST_Model.jl` (standalone, legacy)

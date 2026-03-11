@@ -13,8 +13,22 @@ resonator_name = "res1"
 coupling_name = "q1_r1_coupling"
 drive_name = "res1_microwave"
 
-[sweep]
+[MIST]
+method = "propagator" # Or Shirley
 coeff_step = 0.0628       # Amplitude sweep step (GHz)
+reference = "adiabatic" # Or Bare
 
-[propagator]
+[MIST.Shirley]
+M_replicas = 12            # Only method is Shirley
+
+[MIST.propagator]
 n_steps = 1000            # Number of time steps for propagator integration
+
+[time]
+stop_time = 1000          # Total simulation time (ns)
+period_multiplier = 10    # Time steps per period multiplier
+
+[sweep]
+ng_length = 368            # Number of ng points in sweep
+A_length = 82             # Number of amplitude points in sweep
+photon_max = 1000         # Maximum photon number for amplitude range
