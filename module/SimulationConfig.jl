@@ -2,7 +2,7 @@ module SimulationConfig
 
 using TOML
 
-export load_device_config, load_eigenstate_config, load_mist_config
+export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -250,6 +250,79 @@ function load_mist_config(device_path::String, task_path::String)
     sweep_params = haskey(task, "sweep") ? _dict_to_namedtuple(task["sweep"]) : nothing
 
     return (; metadata, qubit, resonator, coupling, drive, mist, time=time_params, sweep=sweep_params)
+end
+
+"""
+    load_readout_config(device_path, task_path) → NamedTuple
+
+Load a readout pulse-shaping task. Returns:
+- `metadata`: experiment metadata (or `nothing`)
+- `resonator`: target resonator component
+- `drive`: target readout drive
+- `pulse`: flat NamedTuple suitable for splatting into `PulseShapeParams`
+  (pulse_shape, phase_correction, time, ti, Du, first_step_Du, third_step_Du,
+  samples_per_ns)
+- `readout`: NamedTuple with any remaining readout-physics params (may be empty)
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "readout_pulse_shaping"
+
+[target]
+resonator_name = "res1"
+drive_name     = "res1_microwave"
+
+[readout]
+pulse_shape      = "ThreeStep"
+phase_correction = false
+
+    [readout.timing]
+    time           = 6000
+    ti             = 0
+    Du             = 4000
+    first_step_Du  = 800
+    third_step_Du  = 800
+    samples_per_ns = 10
+```
+"""
+function load_readout_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    target_sec = task["target"]
+    resonator = dev.components[Symbol(target_sec["resonator_name"])]
+    drive     = dev.drives[Symbol(target_sec["drive_name"])]
+
+    # --- [readout] section: split into pulse-shape kwargs vs readout physics ---
+    readout_sec = task["readout"]
+    timing      = get(readout_sec, "timing", Dict{String,Any}())
+
+    pulse_keys = ("pulse_shape", "phase_correction")
+    pulse_dict = Dict{Symbol,Any}()
+    for k in pulse_keys
+        if haskey(readout_sec, k)
+            pulse_dict[Symbol(k)] = readout_sec[k]
+        end
+    end
+    for (k, v) in timing
+        pulse_dict[Symbol(k)] = v
+    end
+    pulse = NamedTuple{Tuple(keys(pulse_dict))}(Tuple(values(pulse_dict)))
+
+    # Remaining readout-physics scalars (everything else under [readout] except `timing`
+    # and the pulse-shape kwargs already consumed above).
+    readout_dict = Dict{Symbol,Any}()
+    for (k, v) in readout_sec
+        k == "timing" && continue
+        k in pulse_keys && continue
+        readout_dict[Symbol(k)] = v
+    end
+    readout = NamedTuple{Tuple(keys(readout_dict))}(Tuple(values(readout_dict)))
+
+    return (; metadata, resonator, drive, pulse, readout)
 end
 
 # ═══════════════════════════════════════════════════════════════════════

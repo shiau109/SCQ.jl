@@ -16,7 +16,7 @@ drive_name = "res1_microwave"
 [MIST]
 method = "propagator" # Or Shirley
 coeff_step = 0.0628       # Amplitude sweep step (GHz)
-reference = "adiabatic" # Or Bare
+reference = "adiabatic" # adiabatic Or Bare
 
 [MIST.Shirley]
 M_replicas = 12            # Only method is Shirley

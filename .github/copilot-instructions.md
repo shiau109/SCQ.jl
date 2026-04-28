@@ -40,19 +40,22 @@ SCQ.jl/
 │   └── copilot-instructions.md  ← This file
 ├── MIST_Model.jl                ← Standalone MIST model (legacy/prototype)
 │
-├── module/                      ← Core physics modules
-│   ├── SimulationConfig.jl      ← TOML config loader (zero physics deps)
-│   ├── components/              ← Component parameter structs
-│   │   ├── Transmon.jl          ← Transmon Hamiltonian (charge & energy basis)
-│   │   ├── Resonator.jl         ← Resonator + coherent field dynamics
-│   │   ├── Coupling.jl          ← Coupling parameter struct
-│   │   ├── Driving.jl           ← Driving field parameter struct
-│   │   └── DuffingOscillator.jl ← Duffing (Fock-basis) transmon approximation
-│   └── simulations/             ← Simulation method modules
-│       ├── QR_coupling/         ← Qubit–resonator coupling simulations
-│       │   └── Semiclassical.jl ← MIST semiclassical simulation & analysis
-│       ├── Floquet.jl           ← Floquet–Fourier Hamiltonian & eigenvalue tracking
-│       └── ParametricDrive.jl   ← Parametric / flux-modulated drives
+├── module/                          ← Core physics modules
+│   ├── SimulationConfig.jl          ← TOML config loader (zero physics deps)
+│   ├── components/                  ← Component parameter structs
+│   │   ├── bare/                    ← Atomic components (no struct deps)
+│   │   │   ├── Transmon.jl          ← Transmon Hamiltonian (charge & energy basis)
+│   │   │   ├── Resonator.jl         ← Resonator parameters (omega, kappa_c, kappa_i)
+│   │   │   ├── Driving.jl           ← Drive + pulse-shape parameter structs
+│   │   │   └── DuffingOscillator.jl ← Duffing (Fock-basis) transmon approximation
+│   │   └── composite/               ← Composite components (built from bare)
+│   │       ├── TransmonResonator.jl  ← Transmon–resonator link parameters
+│   │       └── ResonatorWaveguide.jl ← coherent_resonator_field, shaped_readout_field
+│   └── simulations/                 ← Problem solvers (use components + math tools)
+│       ├── QR_coupling/             ← Qubit–resonator coupling simulations
+│       │   └── Semiclassical.jl     ← MIST semiclassical simulation & analysis
+│       ├── Floquet.jl               ← Floquet–Fourier Hamiltonian & eigenvalue tracking
+│       └── ParametricDrive.jl       ← Parametric / flux-modulated drives
 │
 ├── devices_config/              ← Device TOML files (physical models)
 │   ├── new_device.toml          ← Example device config
@@ -67,6 +70,12 @@ SCQ.jl/
 │   ├── task_config/
 │   │   ├── Floquet_spectrum.toml
 │   │   └── semiclassical_time_dep.toml
+│   └── *.ipynb
+│
+├── readout/                     ← Readout pulse-shaping notebooks & tasks
+│   ├── task_config/
+│   │   ├── readout_pulse_shaping.toml
+│   │   └── sesolve_pulse_shaping.toml
 │   └── *.ipynb
 │
 ├── data/                        ← Precomputed sweep results (.h5)
@@ -92,8 +101,8 @@ SCQ.jl/
 
 ### 4.3 Code Style
 - Use `Base.@kwdef struct` for parameter structs (allows keyword construction with defaults).
-- Modules are organized by physics domain (one file per module under `module/`).
-- Modules are loaded via `include("module/Foo.jl"); using .Foo` in notebooks.
+- Modules are organized by role under `module/`: parameter structs live in `components/{bare,composite}/` (bare = atomic, composite = built from bare), problem solvers live in `simulations/`.
+- Modules are loaded via `include("module/path/Foo.jl"); using .Foo` in notebooks.
 - Prefer sparse matrices (`spdiagm`, `sparse`) for Hamiltonians; dense `eigen` is fine for small truncated systems.
 - `Qobj` wrapping: wrap final Hamiltonians/operators in `Qobj(...)` for QuantumToolbox compatibility.
 
@@ -137,7 +146,7 @@ target = "res1"
 Each component's `type` field maps to a struct in `module/components/`:
 - `"transmon"` → `TransmonPhyParams` + `TransmonSimParams`
 - `"resonator"` → `ResonatorPhyParams`
-- `"coupling"` → `CouplingPhyParams`
+- `"coupling"` → `TransmonResonatorPhyParams`
 - `"driving"` → `DrivingPhyParams`
 
 #### Task Config (`*/task_config/*.toml`)
@@ -181,17 +190,43 @@ A_length = 20
 photon_max = 1000
 ```
 
+**Readout tasks** target a resonator + readout drive and define a pulse envelope:
+```toml
+[metadata]
+experiment_name = "readout_pulse_shaping"
+
+[target]
+resonator_name = "res1"
+drive_name     = "res1_microwave"
+
+[readout]
+pulse_shape      = "ThreeStep"  # "Square" | "TwoStep" | "ThreeStep"
+phase_correction = false
+
+  [readout.timing]
+  time           = 6000   # Total simulation time (ns)
+  ti             = 0      # Pulse start (ns)
+  Du             = 4000   # Main pulse duration (ns)
+  first_step_Du  = 800    # First correction step duration (ns)
+  third_step_Du  = 800    # Third correction step duration (ns), ThreeStep only
+  samples_per_ns = 10     # Time-grid resolution (points per ns)
+```
+`load_readout_config` flattens `[readout]` + `[readout.timing]` into a single
+`pulse` NamedTuple ready to splat into `PulseShapeParams`, and exposes any
+remaining readout-physics scalars as `cfg.readout` (may be empty).
+
 #### Config Loader Architecture
 - `SimulationConfig.jl` has **zero** physics module dependencies (only `TOML` stdlib).
 - `load_device_config(path)` — generic device parser, returns nested NamedTuples.
 - **Task-specific loaders** combine device + task config, extracting only relevant components:
   - `load_eigenstate_config(device_path, task_path)` — single component
   - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, mist, time?, sweep?)
+  - `load_readout_config(device_path, task_path)` — readout pulse-shaping loader (resonator, drive, pulse, readout)
 - Each returns a NamedTuple. No unit conversion. Optional sections are `nothing` when absent.
 
 #### Notebook Usage Pattern
 ```julia
-include("module/components/Transmon.jl")
+include("module/components/bare/Transmon.jl")
 include("module/SimulationConfig.jl")
 using .Transmon, .SimulationConfig
 
@@ -205,7 +240,7 @@ cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_m
 t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
 res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
-coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
+coupling  = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
 drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
 cfg.mist.method       # "propagator" or "Shirley"
 cfg.mist.coeff_step   # amplitude sweep step
@@ -228,22 +263,29 @@ See **§4.5** for the Device + Task config format and examples.
   - `transmon_approx(Ej, Ec)` → (ω_q, α) Duffing approximation
   - `Ej_eff(Ej_max, flux_ratio, d)` → effective Josephson energy under flux
 
-### `Resonator.jl`
-- **Struct:** `ResonatorPhyParams` (omega, kappa_c)
+### `bare/Resonator.jl`
+- **Struct:** `ResonatorPhyParams` (omega, kappa_c, kappa_i)
 - **Key functions:**
-  - `coherent_resonator_field(res, drive, t, a_0)` → α(t) classical field evolution
   - `photon_to_resonator_drive_amp(n, res)` / `resonator_drive_amp_to_photon(res, drive)`
   - `amp_func(res, drive, t)` → amplitude with exponential ramp-up
-- **Note:** `DrivingPhyParams` is defined in `Driving.jl` and imported here.
+- **Note:** Intracavity-field dynamics live in `composite/ResonatorWaveguide.jl`.
 
-### `Coupling.jl`
-- **Struct:** `CouplingPhyParams` (g)
+### `composite/TransmonResonator.jl`
+- **Struct:** `TransmonResonatorPhyParams` (g, X_eff) — composite component describing the transmon–resonator link. `X_eff` is the effective dispersive shift χ (GHz), used by readout routines to obtain conditional |g⟩/|e⟩ responses by shifting the drive frequency by ∓X_eff.
 
-### `Driving.jl`
-- **Struct:** `DrivingPhyParams` (omega_d, amplitude)
+### `bare/Driving.jl`
+- **Structs:**
+  - `DrivingPhyParams` (omega_d, amplitude) — base drive.
+  - `PulseShapeParams` (pulse_shape, phase_correction, time, ti, Du, first_step_Du, third_step_Du, samples_per_ns) — pulse-shape envelope. Accepts `String` or `Symbol` for `pulse_shape` (TOML-friendly).
+
+### `composite/ResonatorWaveguide.jl`
+- **No new struct** — composite component built from `ResonatorPhyParams`, `DrivingPhyParams`, `PulseShapeParams`. Provides analytic intracavity-field functions consumed by simulations.
+- **Key functions:**
+  - `coherent_resonator_field(res, drive, t, a_0=0.0)` — closed-form α(t) for constant drive (SCQ.jl direct-drive convention `ȧ = -i Δ a - (κ_c/2) a - i ε`).
+  - `shaped_readout_field(res, drive, pulse)` — single-trajectory intracavity α/n for `:Square`/`:TwoStep`/`:ThreeStep` pulses with optional amplitude+phase correction. Returns `(t, a, n, pulse_timeamp, ti, tf)`. With `pulse.pulse_shape = :Square`, reproduces `coherent_resonator_field` exactly. For conditional `|g⟩`/`|e⟩` responses in a dispersive setup, call twice with `omega_d` shifted by `±χ`.
 
 ### `QR_coupling/Semiclassical.jl`
-- **No struct** — uses `CouplingPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.
+- **No struct** — uses `TransmonResonatorPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.
 - **Key functions:**
   - `lab_frame_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → time-dependent Schrödinger evolution
   - `rwa_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → RWA evolution
@@ -271,6 +313,7 @@ See **§4.5** for the Device + Task config format and examples.
   - `load_device_config(file)` → NamedTuple with `components`, `interactions`, `drives`
   - `load_eigenstate_config(device, task)` → single-component task config
   - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, mist, time?, sweep?)
+  - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars)
   - `print_device_config(cfg)` — pretty-print device config
   - `list_configs(dir)` — list `.toml` files
 - **Converting to physics structs** — done in notebook code via Julia splatting:
@@ -281,7 +324,7 @@ See **§4.5** for the Device + Task config format and examples.
   ```
 - **Minimal usage (transmon-only):**
   ```julia
-  include("module/components/Transmon.jl")
+  include("module/components/bare/Transmon.jl")
   include("module/SimulationConfig.jl")
   using .Transmon, .SimulationConfig
 
@@ -290,22 +333,36 @@ See **§4.5** for the Device + Task config format and examples.
   ```
 - **Full usage (MIST simulation):**
   ```julia
-  include("module/components/Transmon.jl")
-  include("module/components/Resonator.jl")
-  include("module/components/Coupling.jl")
-  include("module/components/Driving.jl")
+  include("module/components/bare/Transmon.jl")
+  include("module/components/bare/Resonator.jl")
+  include("module/components/composite/TransmonResonator.jl")
+  include("module/components/bare/Driving.jl")
   include("module/simulations/QR_coupling/Semiclassical.jl")
   include("module/SimulationConfig.jl")
-  using .Transmon, .Resonator, .Coupling, .Driving, .MISTSemiclassical, .SimulationConfig
+  using .Transmon, .Resonator, .TransmonResonator, .Driving, .MISTSemiclassical, .SimulationConfig
 
   cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_merge_task.toml")
   print_device_config(load_device_config("devices_config/new_device.toml"))
   t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
   res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
-  coupling  = CouplingPhyParams(; cfg.coupling.physicsParams...)
+  coupling  = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
   drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
   cfg.mist.method       # "propagator" or "Shirley"
   cfg.mist.coeff_step   # amplitude sweep step
+  ```
+- **Readout pulse-shaping usage:**
+  ```julia
+  include("module/components/bare/Resonator.jl")
+  include("module/components/bare/Driving.jl")
+  include("module/components/composite/ResonatorWaveguide.jl")
+  include("module/SimulationConfig.jl")
+  using .Resonator, .Driving, .ResonatorWaveguide, .SimulationConfig
+
+  cfg   = load_readout_config("devices_config/paper_q1.toml", "readout/task_config/readout_pulse_shaping.toml")
+  res   = ResonatorPhyParams(; cfg.resonator.physicsParams...)
+  drive = DrivingPhyParams(;   cfg.drive.physicsParams...)
+  pulse = PulseShapeParams(;   cfg.pulse...)
+  L     = shaped_readout_field(res, drive, pulse)
   ```
 
 ### `MIST_Model.jl` (standalone, legacy)

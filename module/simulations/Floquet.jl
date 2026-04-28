@@ -4,8 +4,16 @@ module Floquet
     using QuantumToolbox, SparseArrays, LinearAlgebra
 
     export FloquetPhyParams, FloquetSimParams
-    export build_floquet_hamiltonian, bare_floquet_mapping, track_eigenvalues, track_eigenvalues_bare
-    export floquet_propagator, bare_propagator_mapping, track_eigenvalues_propagator
+    export build_floquet_hamiltonian, floquet_propagator
+    # Shirley method
+    export shirley_bare_mapping, shirley_track_spectrum, shirley_track_spectrum_bare
+    # Propagator method
+    export propagator_bare_mapping, propagator_track_spectrum, propagator_track_spectrum_bare
+    # Unified API
+    export bare_state_mapping, track_spectrum
+    # Deprecated aliases (for backward compatibility)
+    export bare_floquet_mapping, track_eigenvalues, track_eigenvalues_bare
+    export bare_propagator_mapping, track_eigenvalues_propagator
 
     # Define what a MISTSemiclassical needs, with sensible defaults
     Base.@kwdef struct FloquetPhyParams
@@ -79,7 +87,7 @@ module Floquet
         build_floquet_hamiltonian(H_cpb, n_charge, phys.omega_d, phys.amp_d, sim.M_floquet; verbose=verbose)
 
 
-    function bare_floquet_mapping(H_system, n_charge_op, omega_d, M_floquet; verbose=false)
+    function shirley_bare_mapping(H_system, n_charge_op, omega_d, M_floquet; verbose=false)
         """
         Analyze Floquet state mapping for any Hamiltonian system
         
@@ -161,9 +169,10 @@ module Floquet
         return cpb_to_floquet_idx, cpb_to_floquet_fidelity, fidelity_matrix, λ_fbare, ψ_fbare
     end
 
-    function track_eigenvalues(H_system, n_charge_op, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=false)
+    function shirley_track_spectrum(H_system, n_charge_op, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=false)
         """
-        Track eigenvalue evolution for any Hamiltonian system
+        Track eigenvalue evolution using Shirley (extended Floquet Hamiltonian) method.
+        Adiabatic step-by-step overlap tracking.
         
         Parameters:
         - H_system: System Hamiltonian
@@ -171,7 +180,7 @@ module Floquet
         - omega_d: Drive frequency  
         - amp_d_list: Array of drive amplitudes
         - M_floquet: Number of Floquet replicas
-        - initial_mapping: Initial state indices from bare_floquet_mapping
+        - initial_mapping: Initial state indices from shirley_bare_mapping
         - verbose: Print progress
         
         Returns:
@@ -241,11 +250,12 @@ module Floquet
         return eigenvals_matrix, current_state_indices
     end
 
-    function track_eigenvalues_bare(H_system, n_charge_op, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=false)
+    function shirley_track_spectrum_bare(H_system, n_charge_op, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=false)
         """
         Track eigenvalue evolution by always comparing with bare (amp=0) eigenstates.
+        Uses Shirley (extended Floquet Hamiltonian) method.
         
-        Unlike track_eigenvalues which compares each step with the previous step (adiabatic),
+        Unlike shirley_track_spectrum which compares each step with the previous step (adiabatic),
         this function always finds the driven eigenstate closest to the bare eigenstate.
         
         Parameters:
@@ -254,7 +264,7 @@ module Floquet
         - omega_d: Drive frequency  
         - amp_d_list: Array of drive amplitudes
         - M_floquet: Number of Floquet replicas
-        - initial_mapping: Initial state indices from bare_floquet_mapping
+        - initial_mapping: Initial state indices from shirley_bare_mapping
         - verbose: Print progress
         
         Returns:
@@ -371,11 +381,11 @@ module Floquet
         return quasienergies, floquet_modes, U
     end
 
-    function bare_propagator_mapping(H_system, n_charge_op, omega_d; verbose=false)
+    function propagator_bare_mapping(H_system, n_charge_op, omega_d; verbose=false)
         """
         Analyze Floquet mode mapping using the propagator method.
         
-        Analogous to bare_floquet_mapping but uses floquet_propagator instead of
+        Analogous to shirley_bare_mapping but uses floquet_propagator instead of
         the extended Floquet Hamiltonian. Since propagator modes live in the original
         Hilbert space, overlaps are computed directly (no m=0 replica extraction).
         
@@ -436,11 +446,11 @@ module Floquet
         return sys_to_floquet_idx, sys_to_floquet_fidelity, fidelity_matrix, quasienergies, floquet_modes
     end
 
-    function track_eigenvalues_propagator(H_system, n_charge_op, omega_d, amp_d_list, initial_mapping; verbose=false)
+    function propagator_track_spectrum(H_system, n_charge_op, omega_d, amp_d_list, initial_mapping; verbose=false)
         """
         Track eigenvalue evolution using the propagator method (adiabatic step-by-step).
         
-        Same logic as track_eigenvalues, but uses floquet_propagator instead of
+        Same logic as shirley_track_spectrum, but uses floquet_propagator instead of
         the extended Floquet Hamiltonian to obtain eigenstates at each amplitude.
         
         Parameters:
@@ -448,7 +458,7 @@ module Floquet
         - n_charge_op: Charge operator (drive coupling operator)
         - omega_d: Drive frequency
         - amp_d_list: Array of drive amplitudes
-        - initial_mapping: Mapping from system states to propagator states (from bare_propagator_mapping)
+        - initial_mapping: Mapping from system states to propagator states (from propagator_bare_mapping)
         - verbose: Print progress
         
         Returns:
@@ -518,5 +528,159 @@ module Floquet
         
         return eigenvals_matrix, tracked_modes, current_state_indices
     end
+
+    function propagator_track_spectrum_bare(H_system, n_charge_op, omega_d, amp_d_list, initial_mapping; verbose=false)
+        """
+        Track eigenvalue evolution by always comparing with bare (amp=0) Floquet modes.
+        Uses the propagator method.
+        
+        Unlike propagator_track_spectrum which compares each step with the previous step (adiabatic),
+        this function always finds the driven eigenstate closest to the bare eigenstate.
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - n_charge_op: Charge operator (drive coupling operator)
+        - omega_d: Drive frequency
+        - amp_d_list: Array of drive amplitudes
+        - initial_mapping: Mapping from system states to propagator states (from propagator_bare_mapping)
+        - verbose: Print progress
+        
+        Returns:
+        - eigenvals_matrix: Tracked quasienergies vs drive amplitude
+        - final_state_indices: Final state mapping
+        """
+        
+        n_states_track = length(initial_mapping)
+        eigenvals_matrix = zeros(length(amp_d_list), n_states_track)
+        
+        # Get bare Floquet modes (amp=0) as the fixed reference
+        _, ψ_bare, _ = floquet_propagator(H_system, n_charge_op, omega_d, 0.0; verbose=false)
+        
+        # Extract the bare reference states using initial_mapping
+        ψ_ref = [ψ_bare[initial_mapping[k]] for k in 1:n_states_track]
+        
+        verbose && println("\nTracking ", n_states_track, " states (propagator, bare reference)...")
+        verbose && println("Initial mapping: ", initial_mapping)
+        
+        final_state_indices = zeros(Int, n_states_track)
+        
+        for (idx_amp, amp) in enumerate(amp_d_list)
+            # Get quasienergies and modes from propagator
+            λ_driving, ψ_driving, _ = floquet_propagator(H_system, n_charge_op, omega_d, amp; verbose=false)
+            
+            # Always compare with bare reference states
+            for k in 1:n_states_track
+                max_overlap = 0.0
+                best_idx = 1
+                
+                for j in 1:length(ψ_driving)
+                    overlap = abs(dot(ψ_ref[k].data, ψ_driving[j].data))^2
+                    if overlap > max_overlap
+                        max_overlap = overlap
+                        best_idx = j
+                    end
+                end
+                
+                eigenvals_matrix[idx_amp, k] = real.(λ_driving[best_idx])
+                final_state_indices[k] = best_idx
+            end
+            
+            # Progress indicator
+            if verbose && (idx_amp % 50 == 0 || idx_amp == length(amp_d_list))
+                println("Progress: ", idx_amp, "/", length(amp_d_list))
+            end
+        end
+        
+        verbose && println("Tracking completed!")
+        verbose && println("Final state indices: ", final_state_indices)
+        
+        return eigenvals_matrix, final_state_indices
+    end
+
+    # ================================================================
+    # Unified API — dispatch on method string
+    # ================================================================
+
+    function bare_state_mapping(H_system, H_drive, omega_d; method::String, M_floquet::Union{Int,Nothing}=nothing, verbose=false)
+        """
+        Unified bare-state mapping that dispatches to Shirley or Propagator method.
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - H_drive: Drive coupling operator (charge operator)
+        - omega_d: Drive frequency
+        - method: \"Shirley\" or \"propagator\"
+        - M_floquet: Number of Floquet replicas (required for Shirley, ignored for propagator)
+        - verbose: Print details
+        
+        Returns:
+        - state_mapping: Mapping from system states to Floquet/propagator states
+        - mapping_fidelity: Fidelity of each mapping
+        - fidelity_matrix: Full fidelity matrix
+        - eigenvalues: Bare eigenvalues / quasienergies
+        - eigenstates: Bare eigenstates / Floquet modes
+        """
+        if lowercase(method) == "shirley"
+            M_floquet === nothing && error("M_floquet is required for Shirley method")
+            return shirley_bare_mapping(H_system, H_drive, omega_d, M_floquet; verbose=verbose)
+        elseif lowercase(method) == "propagator"
+            return propagator_bare_mapping(H_system, H_drive, omega_d; verbose=verbose)
+        else
+            error("Unknown method: $method. Use \"Shirley\" or \"propagator\".")
+        end
+    end
+
+    function track_spectrum(H_system, H_drive, omega_d, amp_d_list, initial_mapping;
+                            method::String, reference::String="adiabatic",
+                            M_floquet::Union{Int,Nothing}=nothing, verbose=false)
+        """
+        Unified spectrum tracking that dispatches to Shirley or Propagator method.
+        
+        Parameters:
+        - H_system: System Hamiltonian
+        - H_drive: Drive coupling operator (charge operator)
+        - omega_d: Drive frequency
+        - amp_d_list: Array of drive amplitudes
+        - initial_mapping: Initial state indices from bare_state_mapping
+        - method: \"Shirley\" or \"propagator\"
+        - reference: \"adiabatic\" (step-by-step overlap) or \"bare\" (always compare to bare states)
+        - M_floquet: Number of Floquet replicas (required for Shirley, ignored for propagator)
+        - verbose: Print progress
+        
+        Returns:
+        - eigenvals_matrix: Tracked eigenvalues/quasienergies vs drive amplitude
+        - final_state_indices: Final state mapping
+        """
+        if lowercase(method) == "shirley"
+            M_floquet === nothing && error("M_floquet is required for Shirley method")
+            if lowercase(reference) == "adiabatic"
+                return shirley_track_spectrum(H_system, H_drive, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=verbose)
+            elseif lowercase(reference) == "bare"
+                return shirley_track_spectrum_bare(H_system, H_drive, omega_d, amp_d_list, M_floquet, initial_mapping; verbose=verbose)
+            else
+                error("Unknown reference: $reference. Use \"adiabatic\" or \"bare\".")
+            end
+        elseif lowercase(method) == "propagator"
+            if lowercase(reference) == "adiabatic"
+                eigenvals_matrix, _, final_indices = propagator_track_spectrum(H_system, H_drive, omega_d, amp_d_list, initial_mapping; verbose=verbose)
+                return eigenvals_matrix, final_indices
+            elseif lowercase(reference) == "bare"
+                return propagator_track_spectrum_bare(H_system, H_drive, omega_d, amp_d_list, initial_mapping; verbose=verbose)
+            else
+                error("Unknown reference: $reference. Use \"adiabatic\" or \"bare\".")
+            end
+        else
+            error("Unknown method: $method. Use \"Shirley\" or \"propagator\".")
+        end
+    end
+
+    # ================================================================
+    # Deprecated aliases (backward compatibility)
+    # ================================================================
+    const bare_floquet_mapping = shirley_bare_mapping
+    const track_eigenvalues = shirley_track_spectrum
+    const track_eigenvalues_bare = shirley_track_spectrum_bare
+    const bare_propagator_mapping = propagator_bare_mapping
+    const track_eigenvalues_propagator = propagator_track_spectrum
 
 end

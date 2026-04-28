@@ -144,7 +144,7 @@ module MISTSemiclassical
         - tracked_modes: From track_eigenvalues_propagator on a linear grid.
                          tracked_modes[i][k] = k-th tracked mode at amp_d_grid[i]
         - amp_d_grid: The linear amplitude grid used to compute tracked_modes
-        - coupling: CouplingPhyParams (.g)
+        - coupling: TransmonResonatorPhyParams (.g)
         - alpha_func: Function α(t) returning the complex coherent field amplitude
         - lab_sol: If true, rotate state from lab frame to driving frame
 

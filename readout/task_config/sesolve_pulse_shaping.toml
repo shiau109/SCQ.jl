@@ -1,0 +1,45 @@
+# ==========================================
+# EXPERIMENT CONFIGURATION — sesolve with pulse shaping
+# Combines a MIST semiclassical task with a [readout] pulse-shape section.
+# Both `load_mist_config` and `load_readout_config` parse this single file.
+# ==========================================
+
+[metadata]
+experiment_name = "sesolve_pulse_shaping"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+drive_name     = "res1_microwave"
+
+[MIST]
+method     = "propagator"   # "propagator" or "Shirley"
+coeff_step = 0.0628
+reference  = "adiabatic"
+
+    [MIST.Shirley]
+    M_replicas = 12
+
+    [MIST.propagator]
+    n_steps = 100
+
+[time]
+stop_time         = 4000      # Total simulation time (ns)
+period_multiplier = 50
+
+# ---------- Pulse-shaping section ----------
+# Note: X_eff (dispersive shift χ) lives on the coupling component in the
+# device TOML — see [interactions.*.physicsParams].X_eff. Set it to 0 there
+# for the Square-pulse sanity check that reproduces coherent_resonator_field.
+[readout]
+pulse_shape      = "Square"     # "Square" | "TwoStep" | "ThreeStep"
+phase_correction = false
+
+    [readout.timing]
+    time           = 4000   # Must equal [time].stop_time
+    ti             = 0
+    Du             = 4000   # Pulse on for the full window (Square baseline)
+    first_step_Du  = 200
+    third_step_Du  = 200
+    samples_per_ns = 10
