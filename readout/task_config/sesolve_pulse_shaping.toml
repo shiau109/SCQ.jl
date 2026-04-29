@@ -28,12 +28,8 @@ reference  = "adiabatic"
 stop_time         = 4000      # Total simulation time (ns)
 period_multiplier = 50
 
-# ---------- Pulse-shaping section ----------
-# Note: X_eff (dispersive shift χ) lives on the coupling component in the
-# device TOML — see [interactions.*.physicsParams].X_eff. Set it to 0 there
-# for the Square-pulse sanity check that reproduces coherent_resonator_field.
 [readout]
-pulse_shape      = "Square"     # "Square" | "TwoStep" | "ThreeStep"
+pulse_shape      = "ThreeStep"     # "Square" | "TwoStep" | "ThreeStep"
 phase_correction = false
 
     [readout.timing]

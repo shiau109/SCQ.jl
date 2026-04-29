@@ -1,0 +1,34 @@
+# ==========================================
+# EXPERIMENT CONFIGURATION — Propagator Method
+# Focus: (single qubit)
+# ==========================================
+
+[metadata]
+experiment_name = "propagator_spectrum"
+
+[target]
+# This must perfectly match the key in your device.toml (e.g., [components.qubit1])
+qubit_name = "qubit1"
+resonator_name = "res1"
+coupling_name = "q1_r1_coupling"
+drive_name = "res1_microwave"
+
+[MIST]
+method = "propagator" # Or Shirley
+coeff_step = 0.0628       # Amplitude sweep step (GHz)
+reference = "adiabatic" # adiabatic Or Bare
+
+[MIST.Shirley]
+M_replicas = 12            # Only method is Shirley
+
+[MIST.propagator]
+n_steps = 100            # Number of time steps for propagator integration
+
+[time]
+stop_time = 4000          # Total simulation time (ns)
+period_multiplier = 50    # Time steps per period multiplier
+
+[sweep]
+ng_length = 368            # Number of ng points in sweep
+A_length = 41             # Number of amplitude points in sweep
+photon_max = 1000         # Maximum photon number for amplitude range
