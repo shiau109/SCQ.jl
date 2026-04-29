@@ -91,6 +91,20 @@ function _find_by_target(section, target_name::String; target_field::Symbol=:tar
 end
 
 """
+    _find_waveguide(interactions, resonator_name) -> entry | nothing
+
+Auto-detect the resonator <-> environment (waveguide) interaction in the
+device's `interactions` section. Matches any single-`target` interaction
+whose `target` equals `resonator_name`. Returns `nothing` if absent.
+"""
+function _find_waveguide(interactions, resonator_name::String)
+    interactions === nothing && return nothing
+    hit = _find_by_target(interactions, resonator_name; target_field=:target)
+    hit === nothing && return nothing
+    return hit[2]
+end
+
+"""
     _find_interaction(section, name1::String, name2::String) → (name, entry)
 
 Search interactions for one linking `name1` and `name2` (in either order).
@@ -230,6 +244,7 @@ function load_mist_config(device_path::String, task_path::String)
     resonator = dev.components[Symbol(target_sec["resonator_name"])]
     coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
+    waveguide = _find_waveguide(dev.interactions, target_sec["resonator_name"])
 
     # --- [MIST] section ---
     mist_sec = task["MIST"]
@@ -249,7 +264,7 @@ function load_mist_config(device_path::String, task_path::String)
     time_params = haskey(task, "time") ? _dict_to_namedtuple(task["time"]) : nothing
     sweep_params = haskey(task, "sweep") ? _dict_to_namedtuple(task["sweep"]) : nothing
 
-    return (; metadata, qubit, resonator, coupling, drive, mist, time=time_params, sweep=sweep_params)
+    return (; metadata, qubit, resonator, coupling, drive, waveguide, mist, time=time_params, sweep=sweep_params)
 end
 
 """
@@ -261,8 +276,14 @@ Load a readout pulse-shaping task. Returns:
 - `drive`: target readout drive
 - `pulse`: flat NamedTuple suitable for splatting into `PulseShapeParams`
   (pulse_shape, phase_correction, time, ti, Du, first_step_Du, third_step_Du,
-  samples_per_ns)
-- `readout`: NamedTuple with any remaining readout-physics params (may be empty)
+  samples_per_ns), or `nothing` if `[readout]` is absent in the task TOML.
+- `readout`: NamedTuple with any remaining readout-physics params (may be
+  empty), or `nothing` if `[readout]` is absent.
+
+The `[readout]` section is optional so that this loader can be called
+alongside `load_mist_config` on plain MIST task files: when missing, both
+`pulse` and `readout` are `nothing`, signalling that callers should fall
+back to a constant (unshaped) drive.
 
 ## Task TOML format
 ```toml
@@ -295,6 +316,13 @@ function load_readout_config(device_path::String, task_path::String)
     target_sec = task["target"]
     resonator = dev.components[Symbol(target_sec["resonator_name"])]
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
+    waveguide = _find_waveguide(dev.interactions, target_sec["resonator_name"])
+
+    # --- [readout] section is optional; if absent, return nothing for both
+    # `pulse` and `readout` so callers can branch on plain (constant) drive.
+    if !haskey(task, "readout")
+        return (; metadata, resonator, drive, waveguide, pulse = nothing, readout = nothing)
+    end
 
     # --- [readout] section: split into pulse-shape kwargs vs readout physics ---
     readout_sec = task["readout"]
@@ -322,7 +350,7 @@ function load_readout_config(device_path::String, task_path::String)
     end
     readout = NamedTuple{Tuple(keys(readout_dict))}(Tuple(values(readout_dict)))
 
-    return (; metadata, resonator, drive, pulse, readout)
+    return (; metadata, resonator, drive, waveguide, pulse, readout)
 end
 
 # ═══════════════════════════════════════════════════════════════════════

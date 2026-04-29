@@ -23,7 +23,7 @@ type = "resonator"
 
     [components.res1.physicsParams]
     omega = 30.864985           # Bare frequency (GHz)
-    kappa_c = 0.002513          # Resonator decay rate (GHz)
+    kappa_i = 0.0               # Internal loss rate (GHz)
 
 
 # ==========================================
@@ -38,6 +38,15 @@ target_2 = "res1"
     [interactions.q1_r1_coupling.physicsParams]
     g     = 0.14765            # Transverse coupling strength (GHz)
     X_eff = 0.0004712           # Effective dispersive shift χ (GHz)
+
+
+# Resonator <-> environment (waveguide) coupling.
+[interactions.r1_waveguide]
+type = "waveguide"
+target = "res1"
+
+    [interactions.r1_waveguide.physicsParams]
+    kappa_c = 0.002513          # External coupling rate (GHz)
 
 
 # ==========================================

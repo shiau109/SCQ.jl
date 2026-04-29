@@ -1,26 +1,66 @@
 ﻿module ResonatorWaveguide
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
+    export ResonatorWaveguidePhyParams
     export coherent_resonator_field, shaped_readout_field
+    export amp_func, photon_to_resonator_drive_amp, resonator_drive_amp_to_photon
+
+    # Composite component describing the resonator <-> environment (waveguide)
+    # coupling. Only the external coupling rate `kappa_c` lives here, since it
+    # originates from the resonator-environment interaction. The intrinsic
+    # internal loss `kappa_i` is a property of the resonator itself and lives
+    # on `ResonatorPhyParams`.
+    Base.@kwdef struct ResonatorWaveguidePhyParams
+        kappa_c::Float64 = 0.0       # External coupling rate (GHz)
+    end
 
     """
-        coherent_resonator_field(res_phys, drive_phys, t, a_0=0.0)
+        amp_func(wg_phys, drive_phys, t)
+
+    Amplitude function with exponential ramp-up (uses kappa_c from waveguide).
+    """
+    function amp_func(wg_phys::ResonatorWaveguidePhyParams, drive_phys, t::Float64)
+        return drive_phys.amplitude * (1 - exp(-wg_phys.kappa_c * t / 2.0))
+    end
+
+    """
+        photon_to_resonator_drive_amp(n_photon, wg_phys)
+
+    Convert target photon number to required drive amplitude (uses kappa_c).
+    """
+    function photon_to_resonator_drive_amp(n_photon::Real, wg_phys::ResonatorWaveguidePhyParams)
+        return sqrt(n_photon) * wg_phys.kappa_c / 2.0
+    end
+
+    """
+        resonator_drive_amp_to_photon(wg_phys, drive_phys)
+
+    Convert applied drive amplitude to steady-state photon number.
+    """
+    function resonator_drive_amp_to_photon(wg_phys::ResonatorWaveguidePhyParams, drive_phys)
+        return (2.0 * drive_phys.amplitude / wg_phys.kappa_c)^2
+    end
+
+    """
+        coherent_resonator_field(res_phys, wg_phys, drive_phys, t, a_0=0.0)
 
     Closed-form intracavity coherent-state amplitude alpha(t) for a driven, lossy
     resonator under the SCQ.jl direct-drive convention
     `da/dt = -i Delta a - (kappa_c/2) a - i epsilon`,
     where `Delta = omega_r - omega_d` and `epsilon = drive_phys.amplitude`. Returns
     the complex field alpha at time `t`, given initial value `a_0` at `t = 0`.
+    The decay rate kappa_c is taken from `wg_phys::ResonatorWaveguidePhyParams`.
     """
-    function coherent_resonator_field(res_phys, drive_phys, t::Real, a_0::Number=0.0)
+    function coherent_resonator_field(res_phys, wg_phys::ResonatorWaveguidePhyParams,
+                                       drive_phys, t::Real, a_0::Number=0.0)
         Delta = res_phys.omega - drive_phys.omega_d
-        Gamma = (res_phys.kappa_c / 2.0) + (im * Delta)
+        Gamma = (wg_phys.kappa_c / 2.0) + (im * Delta)
         alpha_ss = (-im * drive_phys.amplitude) / Gamma
         return alpha_ss + (a_0 - alpha_ss) * exp(-Gamma * t)
     end
 
     """
-        shaped_readout_field(res_phys, drive_phys, pulse)
+        shaped_readout_field(res_phys, wg_phys, drive_phys, pulse)
 
     Analytic intracavity-photon evolution for square / two-step / three-step
     readout pulses with optional amplitude & phase correction.
@@ -28,9 +68,9 @@
     The single trajectory alpha(t) is computed for the detuning
     Delta = res_phys.omega - drive_phys.omega_d under the SCQ.jl direct-drive
     convention da/dt = -i Delta a - (kappa_eff/2) a - i epsilon, with
-    kappa_eff = kappa_c + kappa_i and epsilon = drive_phys.amplitude. To obtain
-    conditional |g>/|e> responses in a dispersive setup, call this function
-    twice with `omega_d` shifted by +/- chi (i.e. construct two
+    kappa_eff = wg_phys.kappa_c + res_phys.kappa_i and epsilon = drive_phys.amplitude.
+    To obtain conditional |g>/|e> responses in a dispersive setup, call this
+    function twice with `omega_d` shifted by +/- chi (i.e. construct two
     `DrivingPhyParams` with different `omega_d`).
 
     !!! note "Drive convention"
@@ -40,7 +80,8 @@
         |coherent_resonator_field(...)|^2 exactly.
 
     # Arguments
-    - `res_phys`   : `ResonatorPhyParams` (uses `omega`, `kappa_c`, `kappa_i`).
+    - `res_phys`   : `ResonatorPhyParams` (uses `omega`, `kappa_i`).
+    - `wg_phys`    : `ResonatorWaveguidePhyParams` (uses `kappa_c`).
     - `drive_phys` : `DrivingPhyParams` (uses `omega_d`, `amplitude`).
     - `pulse`      : `PulseShapeParams` (pulse shape + timing).
 
@@ -53,8 +94,9 @@
                          each interval
       `ti`, `tf`       - pulse start / end (ns)
     """
-    function shaped_readout_field(res_phys, drive_phys, pulse)
-        ke    = res_phys.kappa_c
+    function shaped_readout_field(res_phys, wg_phys::ResonatorWaveguidePhyParams,
+                                   drive_phys, pulse)
+        ke    = wg_phys.kappa_c
         ki    = res_phys.kappa_i
         keff  = ke + ki
         Delta = res_phys.omega - drive_phys.omega_d
