@@ -105,6 +105,7 @@ SCQ.jl/
 - Modules are loaded via `include("module/path/Foo.jl"); using .Foo` in notebooks.
 - Prefer sparse matrices (`spdiagm`, `sparse`) for Hamiltonians; dense `eigen` is fine for small truncated systems.
 - `Qobj` wrapping: wrap final Hamiltonians/operators in `Qobj(...)` for QuantumToolbox compatibility.
+- **No emoji.** Do not use emoji characters (e.g. 📌, ✅, 🚀, ⚠️) anywhere in this repo — source files, notebooks (markdown or code cells), comments, config files, commit messages, or chat responses. Use plain ASCII markers like `NOTE:`, `TODO:`, `WARNING:`, or section headers/separators (`# ---`) instead.
 
 ### 4.5 Config Architecture: Device + Task Separation
 > **Two-file configuration system: Device defines the physical model, Task defines the simulation method.**
@@ -311,6 +312,10 @@ See **§4.5** for the Device + Task config format and examples.
     With `pulse.pulse_shape = :Square`, reproduces `coherent_resonator_field`
     exactly. For conditional `|g⟩`/`|e⟩` responses in a dispersive setup,
     call twice with `omega_d` shifted by `±χ`.
+  - `make_alpha_interp(ts, as)` / `make_alpha_interp(L)` — wrap a discretely
+    sampled trajectory (e.g. the NamedTuple from `shaped_readout_field`) into
+    a linear-interpolation closure `alpha(t)` suitable for
+    `lab_frame_simulation` / `rwa_simulation`. Endpoints are clamped.
 
 ### `QR_coupling/Semiclassical.jl`
 - **No struct** — uses `TransmonResonatorPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.

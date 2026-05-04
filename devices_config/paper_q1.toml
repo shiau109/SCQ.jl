@@ -11,7 +11,7 @@ type = "transmon"
     [components.qubit1.physicsParams]
     Ec = 1.260               # Charging energy (GHz)
     Ej = 42.49                # Josephson energy (GHz)
-    ng = 0.6                  # Gate charge (dimensionless)
+    ng = 0.13                  # Gate charge (dimensionless)
 
     [components.qubit1.simParams]
     n_charge_cut = 30         # Charge basis: -N to +N
@@ -36,8 +36,8 @@ target_1 = "qubit1"
 target_2 = "res1"
 
     [interactions.q1_r1_coupling.physicsParams]
-    g     = 0.14765            # Transverse coupling strength (GHz)
-    X_eff = 0.0004712           # Effective dispersive shift χ (GHz)
+    g     = 0.16584361            # Transverse coupling strength (GHz)
+    X_eff = 0.00046244           # Effective dispersive shift χ (GHz)
 
 
 # Resonator <-> environment (waveguide) coupling.
@@ -46,7 +46,7 @@ type = "waveguide"
 target = "res1"
 
     [interactions.r1_waveguide.physicsParams]
-    kappa_c = 0.002513          # External coupling rate (GHz)
+    kappa_c = 0.00246          # External coupling rate (GHz)
 
 
 # ==========================================
@@ -58,7 +58,7 @@ type = "driving"
 target = "res1"
 
     [drives.res1_microwave.physicsParams]
-    amplitude = 0.05           # Drive strength epsilon (GHz)
+    amplitude = 0.06           # Drive strength epsilon (GHz)
     omega_d = 30.864514         # Drive frequency (GHz)
 
 

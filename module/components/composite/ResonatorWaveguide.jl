@@ -4,6 +4,7 @@
     export ResonatorWaveguidePhyParams
     export coherent_resonator_field, shaped_readout_field
     export amp_func, photon_to_resonator_drive_amp, resonator_drive_amp_to_photon
+    export make_alpha_interp
 
     # Composite component describing the resonator <-> environment (waveguide)
     # coupling. Only the external coupling rate `kappa_c` lives here, since it
@@ -201,5 +202,33 @@
             tf = tf,
         )
     end
+
+    """
+        make_alpha_interp(ts, as) -> Function
+        make_alpha_interp(L)      -> Function
+
+    Build a linear-interpolation closure `alpha(t)` over a precomputed grid of
+    times `ts` and complex amplitudes `as`. Values outside `[ts[1], ts[end]]`
+    are clamped to the endpoints. The second method accepts the NamedTuple
+    returned by `shaped_readout_field` (uses `L.t` and `L.a`).
+
+    Useful for turning a discretely sampled intracavity trajectory into a
+    callable suitable for `lab_frame_simulation` / `rwa_simulation`.
+    """
+    function make_alpha_interp(ts::AbstractVector{<:Real}, as::AbstractVector{<:Number})
+        tsf = collect(Float64, ts)
+        asf = collect(ComplexF64, as)
+        tmin, tmax = tsf[1], tsf[end]
+        n = length(tsf)
+        return function (t::Real)
+            t <= tmin && return asf[1]
+            t >= tmax && return asf[end]
+            i = clamp(searchsortedlast(tsf, t), 1, n - 1)
+            f = (t - tsf[i]) / (tsf[i+1] - tsf[i])
+            return (1 - f) * asf[i] + f * asf[i+1]
+        end
+    end
+
+    make_alpha_interp(L::NamedTuple) = make_alpha_interp(L.t, L.a)
 
 end # module ResonatorWaveguide
