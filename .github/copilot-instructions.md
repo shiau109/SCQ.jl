@@ -111,7 +111,9 @@ SCQ.jl/
 > **Two-file configuration system: Device defines the physical model, Task defines the simulation method.**
 
 #### Device Config (`devices_config/*.toml`)
-Describes the physical system — components, interactions, drives:
+Describes the physical system — components, interactions, drives. **Physics
+only**: numerical truncations like `n_charge_cut` / `n_energy_cut` are
+*not* stored here, they live in the task config (see below).
 ```toml
 [components.qubit1]
 type = "transmon"
@@ -119,9 +121,6 @@ type = "transmon"
   Ec = 0.195
   Ej = 6.9225
   ng = 0.0
-  [components.qubit1.simParams]
-  n_charge_cut = 30
-  n_energy_cut = 6
 
 [components.res1]
 type = "resonator"
@@ -166,7 +165,18 @@ Specifies simulation method parameters and which device components to use.
 ```toml
 [target]
 active_component = "qubit1"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
 ```
+
+The `[simParams.<component_name>]` block carries Hilbert-space truncations
+(numerical convergence knobs) for the named component. The loader overlays
+it onto the device-side component, so consumers see a single combined
+NamedTuple via `cfg.component.simParams` / `cfg.qubit.simParams` / etc.
+If the block is absent, `simParams` is `nothing` (or whatever the device
+file provided, for backward compatibility).
 
 **MIST tasks** use a unified config covering Shirley & propagator methods, spectrum & time-dep sims, with/without sweep:
 ```toml
@@ -178,6 +188,10 @@ qubit_name = "qubit1"
 resonator_name = "res1"
 coupling_name = "q1_r1_coupling"
 drive_name = "res1_microwave"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
 
 [MIST]
 method = "propagator"       # "propagator" or "Shirley"

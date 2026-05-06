@@ -1,83 +1,155 @@
 # Simulation Configuration System
 
-This directory contains TOML configuration files for transmon simulations. The config system makes it easy to switch between different parameter sets and ensures reproducible results.
+This directory holds **device** TOML files describing the physical model of a
+chip (qubits, resonators, couplings, drives). They are paired with **task**
+TOML files (under each notebook folder's `task_config/`) that specify what
+to simulate and the numerical truncations to use.
 
-## Available Configurations
+## Two-File Architecture
 
-- `APS.toml` - APS transmon parameters (Ec=0.202, Ej=6.721)
-- `APS_TLS.toml` - APS parameters truncated to 2 levels (TLS)
-- `google.toml` - Google-style transmon (Ec=0.195, Ej=23.55, stronger coupling)
-- `MITI.toml` - MITI parameters (Ec=0.22, Ej=24.2)
-- `single_transmon.toml` - Minimal single-transmon config
+| File type | Lives in | Describes |
+|-----------|----------|-----------|
+| **Device** | `devices_config/*.toml` | Physical parameters: `Ec`, `Ej`, `omega`, `g`, `kappa`, `X_eff`, drive `amplitude`/`omega_d`. |
+| **Task**   | `<area>/task_config/*.toml` | Which device components to use, simulation method (Floquet / MIST / readout), Hilbert-space truncations (`n_charge_cut`, `n_energy_cut`), sweep ranges, pulse shape. |
 
-## Usage
+Truncations are **convergence knobs, not physics**, so they live in the task
+file. The same physical device can be reused across tasks with different
+cutoffs.
 
-```julia
-# 1. Include only the physics modules you need + SimulationConfig
-include("module/Transmon.jl")
-include("module/SimulationConfig.jl")
-using .Transmon, .SimulationConfig
+## Available Device Configs
 
-# 2. Load config (returns a NamedTuple — no physics module dependencies)
-cfg = load_config("config/single_transmon.toml")
+- `paper_q1.toml` — Paper Q1 transmon + readout resonator + waveguide + drive.
+- `single_transmon.toml` — Minimal single-transmon device.
 
-# 3. View parameters
-print_config(cfg)
+## Device TOML Layout
 
-# 4. Access values directly from NamedTuple
-cfg.transmon.Ec          # angular frequency (already ×2π)
-cfg.transmon_sim.n_charge_cut
+```toml
+[components.qubit1]
+type = "transmon"
+  [components.qubit1.physicsParams]
+  Ec = 1.260
+  Ej = 42.49
+  ng = 0.13
 
-# 5. Convert to typed physics structs via splatting
-params = TransmonPhyParams(; cfg.transmon...)
-sim    = TransmonSimParams(; cfg.transmon_sim...)
+[components.res1]
+type = "resonator"
+  [components.res1.physicsParams]
+  omega   = 30.864985
+  kappa_i = 0.0
+
+[interactions.q1_r1_coupling]
+type = "coupling"
+target_1 = "qubit1"
+target_2 = "res1"
+  [interactions.q1_r1_coupling.physicsParams]
+  g     = 0.16584361
+  X_eff = 0.00046244
+
+[interactions.r1_waveguide]
+type = "waveguide"
+target = "res1"
+  [interactions.r1_waveguide.physicsParams]
+  kappa_c = 0.00246
+
+[drives.res1_microwave]
+type = "driving"
+target = "res1"
+  [drives.res1_microwave.physicsParams]
+  amplitude = 0.06
+  omega_d   = 30.864514
 ```
 
-### Full simulation example (MIST)
+Top-level sections: `[components.*]`, `[interactions.*]`, `[drives.*]`. Each
+entry has a `type` string (used to decide which `*PhyParams` struct to
+construct) and a `physicsParams` sub-table containing the numbers.
 
-```julia
-# Include all needed physics modules
-include("module/Transmon.jl")
-include("module/Resonator.jl")
-include("module/simulations/QR_coupling/Semiclassical.jl")
-include("module/Floquet.jl")
-include("module/SimulationConfig.jl")
-using .Transmon, .Resonator, .MISTSemiclassical, .Floquet, .SimulationConfig
+## Task TOML Layout (excerpt)
 
-cfg = load_config("config/APS.toml")
-print_config(cfg)
+```toml
+[metadata]
+experiment_name = "propagator_spectrum"
 
-# Splat NamedTuples into typed structs
-t_params = TransmonPhyParams(; cfg.transmon...)
-t_sim    = TransmonSimParams(; cfg.transmon_sim...)
-res      = ResonatorPhyParams(; cfg.resonator...)
-drv      = DrivingPhyParams(; cfg.drive...)
+[target]
+qubit_name      = "qubit1"
+resonator_name  = "res1"
+coupling_name   = "q1_r1_coupling"
+drive_name      = "res1_microwave"
+
+# Hilbert-space truncations, keyed by component name.
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[MIST]
+method     = "propagator"   # "propagator" | "Shirley"
+coeff_step = 0.00628
+reference  = "both"
+
+# ... [time], [sweep], [readout], etc.
 ```
 
-## TOML Section → Config Fields
+`[simParams.<component_name>]` blocks are overlaid onto the matching device
+component when the task is loaded, so the consumer sees a single combined
+NamedTuple per component.
 
-| TOML Section     | `cfg` field      | NamedTuple keys                     | Target Struct (in physics module)  |
-|:-----------------|:-----------------|:------------------------------------|:-----------------------------------|
-| `[transmon]`     | `cfg.transmon`     | Ec, Ej, ng                        | `TransmonPhyParams`                |
-| `[transmon_sim]` | `cfg.transmon_sim` | n_charge_cut, n_energy_cut        | `TransmonSimParams`                |
-| `[resonator]`    | `cfg.resonator`    | omega_r, kappa_c                  | `ResonatorPhyParams`               |
-| `[drive]`        | `cfg.drive`        | omega_d, amplitude                | `DrivingPhyParams`                 |
-| `[mist]`         | `cfg.mist`         | g, photon_max                     | `MISTSemiclassicalPhyParams`       |
-| `[floquet]`      | `cfg.floquet`      | M_floquet, coeff_step             | `FloquetSimParams` / custom        |
-| `[time]`         | `cfg.time`         | stop_time, period_multiplier      | — (config-only)                    |
+## Usage Pattern
 
-Sections absent from the TOML file are `nothing`.
+```julia
+include("module/components/bare/Transmon.jl")
+include("module/components/bare/Resonator.jl")
+include("module/components/composite/TransmonResonator.jl")
+include("module/components/bare/Driving.jl")
+include("module/SimulationConfig.jl")
+using .Transmon, .Resonator, .TransmonResonator, .Driving, .SimulationConfig
+
+cfg = load_mist_config(
+    "devices_config/paper_q1.toml",
+    "MIST/task_config/paper_q1_square.toml",
+)
+
+t_params = TransmonPhyParams(;          cfg.qubit.physicsParams...)
+t_sim    = TransmonSimParams(;          cfg.qubit.simParams...)      # from task file
+res      = ResonatorPhyParams(;         cfg.resonator.physicsParams...)
+coupling = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
+drive    = DrivingPhyParams(;           cfg.drive.physicsParams...)
+
+cfg.mist.method      # "propagator"
+cfg.time             # NamedTuple or nothing
+cfg.sweep            # NamedTuple or nothing
+```
+
+For a single-component task (e.g. eigenstate), use
+`load_eigenstate_config(device, task)` and access `cfg.component`. For
+readout pulse shaping, use `load_readout_config(device, task)` and access
+`cfg.pulse` / `cfg.readout`.
+
+## Loaders Reference
+
+| Function | Returns (top-level fields) |
+|----------|---------------------------|
+| `load_device_config(path)` | `components`, `interactions`, `drives` |
+| `load_eigenstate_config(dev, task)` | `metadata`, `component` |
+| `load_mist_config(dev, task)` | `metadata`, `qubit`, `resonator`, `coupling`, `drive`, `waveguide`, `mist`, `time`, `sweep` |
+| `load_readout_config(dev, task)` | `metadata`, `resonator`, `drive`, `waveguide`, `pulse`, `readout` |
+
+All loaders return `NamedTuple`s. Optional sections are `nothing` when absent.
 
 ## Units
 
-- All frequencies/energies in TOML are in **GHz**
-- `load_config()` automatically multiplies by **2π** → angular frequency (rad·GHz ≡ rad/ns)
-- Times are in **ns** (unchanged on load)
-- Dimensionless quantities (`ng`, `photon_max`) are stored as-is
+- Frequencies / energies in TOML: **GHz**. There is **no automatic ×2π
+  conversion** at load time — values are returned as written and any factor
+  of 2π is applied (or not) by the consuming code, per its convention.
+- Times: **ns**.
+- Dimensionless quantities (`ng`, `photon_max`, etc.) are stored as-is.
 
-## Creating New Configurations
+Convention: $E = \hbar\omega$ with $\hbar = 1$, so frequency and energy are
+interchangeable.
 
-1. Copy an existing `.toml` file
-2. Modify the parameters as needed
-3. Save with a descriptive name
-4. Load via `cfg = load_config("path/to/new_config.toml")`
+## Creating a New Device Config
+
+1. Copy `paper_q1.toml`.
+2. Edit `[components.*]`, `[interactions.*]`, `[drives.*]` for your chip.
+3. Do **not** put `simParams` in the device file — those go in the task file
+   under `[simParams.<component_name>]`.
+4. Pair with a task TOML and load via `load_mist_config(...)` (or one of the
+   other task loaders).

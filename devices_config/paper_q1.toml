@@ -13,10 +13,6 @@ type = "transmon"
     Ej = 42.49                # Josephson energy (GHz)
     ng = 0.13                  # Gate charge (dimensionless)
 
-    [components.qubit1.simParams]
-    n_charge_cut = 30         # Charge basis: -N to +N
-    n_energy_cut = 12          # Energy basis truncation
-
 
 [components.res1]
 type = "resonator"

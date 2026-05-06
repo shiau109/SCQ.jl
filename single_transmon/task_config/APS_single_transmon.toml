@@ -9,3 +9,10 @@ experiment_name = "simple_sim"
 [target]
 # This must perfectly match the key in your device.toml (e.g., [components.qubit1])
 active_component = "qubit1"
+
+# Hilbert-space truncation for each component referenced above.
+# These are numerical convergence knobs (not physics) and live with the task,
+# so the same physical device can be reused with different cutoffs per task.
+[simParams.qubit1]
+n_charge_cut = 30   # Charge basis: -N to +N
+n_energy_cut = 12   # Energy basis truncation

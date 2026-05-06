@@ -13,10 +13,15 @@ resonator_name = "res1"
 coupling_name = "q1_r1_coupling"
 drive_name = "res1_microwave"
 
+# Hilbert-space truncation per component (numerical convergence knobs, not physics).
+[simParams.qubit1]
+n_charge_cut = 30   # Charge basis: -N to +N
+n_energy_cut = 12   # Energy basis truncation
+
 [MIST]
 method = "propagator" # Or Shirley
 coeff_step = 0.00628       # Amplitude sweep step (GHz)
-reference = "both" # adiabatic Or bare Or both
+reference = "adiabatic" # "adiabatic" (step-by-step overlap) or "bare" (compare to bare modes)
 
 [MIST.Shirley]
 M_replicas = 12            # Only method is Shirley

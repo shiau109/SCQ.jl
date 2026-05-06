@@ -3,6 +3,7 @@ module SimulationConfig
 using TOML
 
 export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
+export load_qr_coupling_config
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -72,6 +73,23 @@ function _parse_section(d::Dict, section::String)
     ks = Tuple(keys(entries))
     vs = Tuple(values(entries))
     return NamedTuple{ks}(vs)
+end
+
+"""
+    _attach_sim_params(component, task::Dict, comp_name::String) → NamedTuple
+
+Overlay numerical-truncation parameters from the task TOML onto a device
+component. Task TOMLs may declare `[simParams.<component_name>]` blocks; if
+present, that block replaces the component's `simParams` field. Otherwise
+the component is returned unchanged (preserving any device-side `simParams`
+for backward compatibility).
+"""
+function _attach_sim_params(component, task::Dict, comp_name::String)
+    haskey(task, "simParams") || return component
+    block = task["simParams"]
+    haskey(block, comp_name) || return component
+    sp = _dict_to_namedtuple(block[comp_name])
+    return merge(component, (; simParams = sp))
 end
 
 """
@@ -184,8 +202,9 @@ function load_eigenstate_config(device_path::String, task_path::String)
     metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
 
     target_sec = task["target"]
-    comp_name = Symbol(target_sec["active_component"])
-    component = dev.components[comp_name]
+    comp_name = target_sec["active_component"]
+    component = dev.components[Symbol(comp_name)]
+    component = _attach_sim_params(component, task, comp_name)
 
     return (; metadata, component)
 end
@@ -240,11 +259,13 @@ function load_mist_config(device_path::String, task_path::String)
     metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
 
     target_sec = task["target"]
-    qubit     = dev.components[Symbol(target_sec["qubit_name"])]
-    resonator = dev.components[Symbol(target_sec["resonator_name"])]
+    qname = target_sec["qubit_name"]
+    rname = target_sec["resonator_name"]
+    qubit     = _attach_sim_params(dev.components[Symbol(qname)], task, qname)
+    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
     coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
-    waveguide = _find_waveguide(dev.interactions, target_sec["resonator_name"])
+    waveguide = _find_waveguide(dev.interactions, rname)
 
     # --- [MIST] section ---
     mist_sec = task["MIST"]
@@ -265,6 +286,64 @@ function load_mist_config(device_path::String, task_path::String)
     sweep_params = haskey(task, "sweep") ? _dict_to_namedtuple(task["sweep"]) : nothing
 
     return (; metadata, qubit, resonator, coupling, drive, waveguide, mist, time=time_params, sweep=sweep_params)
+end
+
+"""
+    load_qr_coupling_config(device_path, task_path) → NamedTuple
+
+Load an undriven qubit-resonator coupling task. Returns:
+- `metadata`: experiment metadata (or `nothing`)
+- `qubit`:     transmon component (with simParams overlay)
+- `resonator`: resonator component (with simParams overlay, e.g. `dim`)
+- `coupling`:  transmon-resonator interaction
+
+No drive, no waveguide — this is the static dispersive Hamiltonian
+
+    H_tr = omega_r a^dag a + H_t - i g (n_t - n_g)(a - a^dag)
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "qubit_resonator_coupling"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[simParams.res1]
+dim = 20
+```
+
+## Example
+```julia
+cfg = load_qr_coupling_config("devices_config/paper_q1.toml",
+                              "single_transmon/task_config/qubit_resonator_coupling.toml")
+t_params = TransmonPhyParams(; cfg.qubit.physicsParams...)
+t_sim    = TransmonSimParams(; cfg.qubit.simParams...)
+res      = ResonatorPhyParams(; cfg.resonator.physicsParams...)
+n_res    = cfg.resonator.simParams.dim
+coupling = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
+```
+"""
+function load_qr_coupling_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    target_sec = task["target"]
+    qname = target_sec["qubit_name"]
+    rname = target_sec["resonator_name"]
+    qubit     = _attach_sim_params(dev.components[Symbol(qname)], task, qname)
+    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
+    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
+
+    return (; metadata, qubit, resonator, coupling)
 end
 
 """
@@ -314,9 +393,10 @@ function load_readout_config(device_path::String, task_path::String)
     metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
 
     target_sec = task["target"]
-    resonator = dev.components[Symbol(target_sec["resonator_name"])]
+    rname = target_sec["resonator_name"]
+    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
     drive     = dev.drives[Symbol(target_sec["drive_name"])]
-    waveguide = _find_waveguide(dev.interactions, target_sec["resonator_name"])
+    waveguide = _find_waveguide(dev.interactions, rname)
 
     # --- [readout] section is optional; if absent, return nothing for both
     # `pulse` and `readout` so callers can branch on plain (constant) drive.

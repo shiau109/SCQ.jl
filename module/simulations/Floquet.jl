@@ -547,11 +547,13 @@ module Floquet
         
         Returns:
         - eigenvals_matrix: Tracked quasienergies vs drive amplitude
+        - tracked_modes: List of tracked Floquet modes, tracked_modes[i][k] is the k-th tracked state at amp_d_list[i]
         - final_state_indices: Final state mapping
         """
         
         n_states_track = length(initial_mapping)
         eigenvals_matrix = zeros(length(amp_d_list), n_states_track)
+        tracked_modes = Vector{Vector{Any}}()
         
         # Get bare Floquet modes (amp=0) as the fixed reference
         _, ψ_bare, _ = floquet_propagator(H_system, n_charge_op, omega_d, 0.0; verbose=false)
@@ -568,6 +570,7 @@ module Floquet
             # Get quasienergies and modes from propagator
             λ_driving, ψ_driving, _ = floquet_propagator(H_system, n_charge_op, omega_d, amp; verbose=false)
             
+            step_indices = zeros(Int, n_states_track)
             # Always compare with bare reference states
             for k in 1:n_states_track
                 max_overlap = 0.0
@@ -582,8 +585,11 @@ module Floquet
                 end
                 
                 eigenvals_matrix[idx_amp, k] = real.(λ_driving[best_idx])
+                step_indices[k] = best_idx
                 final_state_indices[k] = best_idx
             end
+
+            push!(tracked_modes, [ψ_driving[step_indices[k]] for k in 1:n_states_track])
             
             # Progress indicator
             if verbose && (idx_amp % 50 == 0 || idx_amp == length(amp_d_list))
@@ -594,7 +600,7 @@ module Floquet
         verbose && println("Tracking completed!")
         verbose && println("Final state indices: ", final_state_indices)
         
-        return eigenvals_matrix, final_state_indices
+        return eigenvals_matrix, tracked_modes, final_state_indices
     end
 
     # ================================================================
@@ -665,7 +671,8 @@ module Floquet
                 eigenvals_matrix, _, final_indices = propagator_track_spectrum(H_system, H_drive, omega_d, amp_d_list, initial_mapping; verbose=verbose)
                 return eigenvals_matrix, final_indices
             elseif lowercase(reference) == "bare"
-                return propagator_track_spectrum_bare(H_system, H_drive, omega_d, amp_d_list, initial_mapping; verbose=verbose)
+                eigenvals_matrix, _, final_indices = propagator_track_spectrum_bare(H_system, H_drive, omega_d, amp_d_list, initial_mapping; verbose=verbose)
+                return eigenvals_matrix, final_indices
             else
                 error("Unknown reference: $reference. Use \"adiabatic\" or \"bare\".")
             end

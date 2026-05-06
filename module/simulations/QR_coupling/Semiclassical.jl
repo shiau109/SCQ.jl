@@ -3,7 +3,7 @@ module MISTSemiclassical
     using QuantumToolbox, LinearAlgebra, SparseArrays
 
     export lab_frame_simulation, rwa_simulation
-    export analyze_adiabatic_evolution, analyze_floquet_evolution, get_RWA_dressed_states
+    export analyze_floquet_evolution
     export photon_to_drive_coeff, drive_coeff_to_photon
     export get_diagonal_elements
     export dispersive_term, dispersive_shift
