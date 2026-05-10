@@ -103,7 +103,7 @@ module MISTStorage
 
       device_root, task_root          - parent + task folder
       device_toml, task_toml, meta    - snapshot files
-      floquet_h5                      - single Stage-A artifact
+      floquet_h5                      - single floquet-basis artifact (grid mode)
       grid_root, grid_evolution_dir,
         grid_populations_dir,
         grid_summary_h5               - grid-mode subtree
@@ -157,6 +157,7 @@ module MISTStorage
             point_root  = root,
             evolution   = joinpath(root, "evolution.h5"),
             populations = joinpath(root, "populations.h5"),
+            floquet     = joinpath(root, "floquet.h5"),
             plots_dir   = joinpath(root, "plots"),
         )
     end
@@ -451,7 +452,7 @@ module MISTStorage
         write_floquet(path; params_hash, omega_d, method, reference,
                       charge_amp_grid, per_ng)
 
-    Persist the Stage-A artifact. `per_ng` is a `Vector` of `NamedTuple`s, one
+    Persist the Floquet-basis artifact. `per_ng` is a `Vector` of `NamedTuple`s, one
     per swept n_g, each with fields:
 
         (n_g, ng_idx, eigenvals, tracked_modes, mapping, final_mapping)

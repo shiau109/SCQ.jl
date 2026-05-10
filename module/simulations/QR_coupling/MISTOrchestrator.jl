@@ -9,7 +9,9 @@ module MISTOrchestrator
                      propagator_track_spectrum_bare
 
     export build_physics, max_drive_amp_for_sweep, charge_amp_grid_for_sweep
-    export run_stage_a, run_stage_b, run_mist_task, mist_params_hash
+    export charge_amp_grid_for_point
+    export compute_floquet_basis, run_projection_sweep, run_mist_task
+    export mist_params_hash, floquet_params_hash, floquet_params_hash_grid
 
     # =====================================================================
     # Physics struct construction from a cfg returned by `load_mist_config`
@@ -97,6 +99,20 @@ module MISTOrchestrator
         return range(0.0, step = float(charge_amp_step), stop = float(Amax))
     end
 
+    """
+        charge_amp_grid_for_point(phys, point, charge_amp_step) -> AbstractRange
+
+    Per-point uniform grid sized for that point's `2*g*max_t|alpha(t)|`. Used
+    by list-mode `compute_floquet_basis` so each point's `floquet.h5`
+    carries only the amp range it actually needs.
+    """
+    function charge_amp_grid_for_point(phys, point, charge_amp_step::Real)
+        Amax = photon_to_charge_drive_amp(max_alpha_for_point(phys, point)^2,
+                                          phys.coupling.g)
+        Amax <= 0 && return range(0.0, step = float(charge_amp_step), length = 1)
+        return range(0.0, step = float(charge_amp_step), stop = float(Amax))
+    end
+
     # =====================================================================
     # Hashing
     # =====================================================================
@@ -104,9 +120,11 @@ module MISTOrchestrator
     """
         mist_params_hash(cfg) -> String
 
-    Stable 16-hex hash over the physics + numerics + sweep portions of `cfg`.
-    Excludes `metadata` (descriptive only). Used as the global `params_hash`
-    for every artifact produced by this task.
+    Stable 16-hex hash over the **full** physics + numerics + sweep portion
+    of `cfg`. Excludes `metadata` (descriptive only). Used as the
+    `params_hash` for projection-sweep artifacts (`evolution.h5`,
+    `populations.h5`, `summary.h5`), which depend on the pulse, time grid,
+    dispersive shift, etc.
     """
     function mist_params_hash(cfg)
         return params_hash(
@@ -115,108 +133,207 @@ module MISTOrchestrator
         )
     end
 
+    # Subset of the qubit config that actually influences the Floquet
+    # spectrum: Ec, Ej, and the truncation cuts. `n_g` is hashed separately
+    # because each per-`n_g` entry overrides it.
+    _qubit_floquet_subset(cfg) = (
+        Ec = cfg.qubit.physicsParams.Ec,
+        Ej = cfg.qubit.physicsParams.Ej,
+        simParams = cfg.qubit.simParams,
+    )
+
+    """
+        floquet_params_hash(cfg, n_g, amp_grid) -> String
+
+    Narrow hash for a **single per-`n_g`** Floquet artifact (list-mode
+    per-point file). Depends only on:
+      - qubit `Ec`, `Ej`, and `simParams` truncations
+      - `drive.omega_d`
+      - the `floquet` block (method / reference / step / replicas / n_steps)
+      - the `n_g` value
+      - the realized `amp_grid`
+
+    Independent of pulse, time grid, dispersive shift, etc. Editing those
+    projection-sweep-only knobs therefore preserves the Floquet-basis cache.
+    """
+    function floquet_params_hash(cfg, n_g, amp_grid)
+        return params_hash(
+            _qubit_floquet_subset(cfg),
+            cfg.drive.physicsParams.omega_d,
+            cfg.floquet,
+            float(n_g),
+            collect(amp_grid),
+        )
+    end
+
+    """
+        floquet_params_hash_grid(cfg, n_gs, amp_grid) -> String
+
+    Narrow hash for the **grid-mode shared** `floquet.h5` artifact. Same
+    inputs as `floquet_params_hash`, but with the sorted vector of unique
+    `n_g` values that the file covers.
+    """
+    function floquet_params_hash_grid(cfg, n_gs::AbstractVector, amp_grid)
+        return params_hash(
+            _qubit_floquet_subset(cfg),
+            cfg.drive.physicsParams.omega_d,
+            cfg.floquet,
+            sort(unique(float.(n_gs))),
+            collect(amp_grid),
+        )
+    end
+
     # =====================================================================
-    # Stage A: per-n_g Floquet spectrum
+    # Floquet basis: per-n_g Floquet spectrum + tracked modes
     # =====================================================================
 
     """
-        run_stage_a(cfg; data_root, device_name, task_name, verbose=false)
+        compute_floquet_basis(cfg; data_root, device_name, task_name, verbose=false)
             -> NamedTuple
 
-    Compute (or reuse) the Stage-A artifact `floquet.h5` for a MIST task.
+    Compute (or reuse) the Floquet-basis artifacts for a MIST task — the
+    per-`n_g` Floquet spectrum and tracked modes that the projection sweep
+    later consumes.
 
-    Steps:
-    1. Build physics structs from `cfg`.
-    2. Expand the sweep, compute the shared `charge_amp_grid` over all points.
-    3. For each unique `n_g`, build the transmon Hamiltonian, then run
-       `propagator_bare_mapping` followed by `propagator_track_spectrum`
-       (`reference = "adiabatic"`) or `propagator_track_spectrum_bare`
-       (`reference = "bare"`).
-    4. Persist via `write_floquet`; emit a `meta.json` sidecar.
+    File layout depends on `cfg.sweep.mode`:
+      - `"grid"`: single `<task>/floquet.h5` covering all unique `n_g` on a
+        shared `charge_amp_grid` sized for the sweep maximum.
+      - `"list"`: one `<list_root>/point_NNN_*/floquet.h5` per point, each
+        with its own per-point `charge_amp_grid`. Editing or appending list
+        entries therefore only invalidates the affected files.
+
+    Each artifact's `params_hash` attribute is the **narrow**
+    `floquet_params_hash(_grid)` value — independent of pulse / time grid /
+    dispersive shift, so projection-sweep-only edits don't invalidate the
+    Floquet basis.
 
     `floquet.method` must be `"propagator"` (the unified API does not return
-    `tracked_modes` for Shirley, which we need downstream).
+    `tracked_modes` for Shirley, which the projection sweep needs).
 
     Returns:
-      `(paths, charge_amp_grid, max_drive_amp, per_ng, params_hash, decision)`
-    where `decision` is `:write` if the file was (re)generated, `:skip` if a
-    valid cache hit was reused.
+      `(paths, mode, points, point_data, params_hash, decisions)` where
+      `point_data` maps `ng_idx` (grid) or `point_idx` (list) →
+      `(n_g, amp_grid, eigenvals, tracked_modes, mapping, final_mapping)`.
+      `params_hash` is the **broad** `mist_params_hash(cfg)`, supplied for
+      the downstream projection-sweep artifacts.
     """
-    function run_stage_a(cfg; data_root::AbstractString,
-                              device_name::AbstractString,
-                              task_name::AbstractString,
-                              verbose::Bool = false)
+    function compute_floquet_basis(cfg; data_root::AbstractString,
+                                        device_name::AbstractString,
+                                        task_name::AbstractString,
+                                        verbose::Bool = false)
         cfg.floquet.method == "propagator" ||
-            error("run_stage_a: only floquet.method = \"propagator\" is supported " *
-                  "(got \"$(cfg.floquet.method)\"). The Shirley path of the unified " *
-                  "API does not return tracked_modes, which Stage B needs.")
+            error("compute_floquet_basis: only floquet.method = \"propagator\" is " *
+                  "supported (got \"$(cfg.floquet.method)\"). The Shirley path of the " *
+                  "unified API does not return tracked_modes, which the projection " *
+                  "sweep needs.")
 
         phys   = build_physics(cfg)
         points = expand_sweep(cfg.sweep)
         paths  = task_paths(data_root, device_name, task_name)
+        broad_phash = mist_params_hash(cfg)
+
+        if cfg.sweep.mode == "grid"
+            return _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash;
+                                               device_name, task_name, verbose)
+        else
+            return _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash;
+                                               device_name, task_name, verbose)
+        end
+    end
+
+    # ---- Compute the per-n_g Floquet spectrum for a single Hamiltonian ----
+    function _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
+        qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
+                                  Ej = phys.qubit_phys.Ej,
+                                  ng = ng)
+        H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
+
+        mapping, _, _, _, _ =
+            propagator_bare_mapping(H, n_charge, phys.drive.omega_d;
+                                    verbose = false)
+
+        if cfg.floquet.reference == "adiabatic"
+            eigenvals, tracked_modes, final_idx =
+                propagator_track_spectrum(H, n_charge, phys.drive.omega_d,
+                                          collect(amp_grid), mapping;
+                                          verbose = verbose)
+        else  # "bare"
+            eigenvals, tracked_modes, final_idx =
+                propagator_track_spectrum_bare(H, n_charge, phys.drive.omega_d,
+                                               collect(amp_grid), mapping;
+                                               verbose = verbose)
+        end
+        return (; H, n_charge, eigenvals, tracked_modes, mapping,
+                  final_mapping = final_idx)
+    end
+
+    # ---- Grid mode: one shared floquet.h5 ---------------------------------
+    function _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash;
+                                         device_name, task_name, verbose)
         amp_grid = charge_amp_grid_for_sweep(phys, points, cfg.floquet.charge_amp_step)
         max_drive_amp = isempty(amp_grid) ? 0.0 : last(amp_grid)
-        phash = mist_params_hash(cfg)
+        unique_ngs = _unique_ngs(points)
+        narrow_phash = floquet_params_hash_grid(cfg,
+                                                [ng for (_, ng) in unique_ngs],
+                                                amp_grid)
 
-        verbose && println("[Stage A] charge_amp_grid: 0 .. ",
+        verbose && println("[floquet/grid] charge_amp_grid: 0 .. ",
                            round(max_drive_amp; sigdigits = 6),
                            " (step = ", cfg.floquet.charge_amp_step,
                            ", n_amp = ", length(amp_grid), ")")
 
-        # Cache check via the standard preflight machinery.
         decisions = overwrite_preflight!(
-            [(paths.floquet_h5, phash)],
+            [(paths.floquet_h5, narrow_phash)],
             cfg.sweep.overwrite_policy,
         )
         action = decisions[paths.floquet_h5]
 
+        point_data = Dict{Int, NamedTuple}()  # keyed by ng_idx
+
         if action == :skip && isfile(paths.floquet_h5)
-            verbose && println("[Stage A] cache hit: ", paths.floquet_h5)
+            verbose && println("[floquet/grid] cache hit: ", paths.floquet_h5)
             data = read_floquet(paths.floquet_h5)
-            return (; paths, charge_amp_grid = collect(amp_grid),
-                      max_drive_amp, per_ng = data.per_ng,
-                      params_hash = phash, decision = :skip)
+            for entry in data.per_ng
+                # H/n_charge are not persisted — rebuild on demand in the
+                # projection sweep.
+                point_data[entry.ng_idx] = (
+                    n_g           = entry.n_g,
+                    amp_grid      = collect(amp_grid),
+                    eigenvals     = entry.eigenvals,
+                    tracked_modes = entry.tracked_modes,
+                    mapping       = entry.mapping,
+                    final_mapping = entry.final_mapping,
+                )
+            end
+            return (; paths, mode = "grid", points, point_data,
+                      params_hash = broad_phash,
+                      decisions = Dict(paths.floquet_h5 => :skip))
         end
 
-        # Compute the spectrum for each unique n_g (preserving first-seen order).
-        unique_ngs = _unique_ngs(points)
         per_ng = NamedTuple[]
         for (ng_idx, ng) in unique_ngs
-            verbose && println("[Stage A] n_g = $ng (ng_idx = $ng_idx)")
-            qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
-                                      Ej = phys.qubit_phys.Ej,
-                                      ng = ng)
-            H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
-
-            mapping, _, _, _, _ =
-                propagator_bare_mapping(H, n_charge, phys.drive.omega_d;
-                                        verbose = false)
-
-            if cfg.floquet.reference == "adiabatic"
-                eigenvals, tracked_modes, final_idx =
-                    propagator_track_spectrum(H, n_charge, phys.drive.omega_d,
-                                              collect(amp_grid), mapping;
-                                              verbose = verbose)
-            else  # "bare"
-                eigenvals, tracked_modes, final_idx =
-                    propagator_track_spectrum_bare(H, n_charge, phys.drive.omega_d,
-                                                   collect(amp_grid), mapping;
-                                                   verbose = verbose)
-            end
-
+            verbose && println("[floquet/grid] n_g = $ng (ng_idx = $ng_idx)")
+            r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
             push!(per_ng, (
                 n_g           = ng,
                 ng_idx        = ng_idx,
-                eigenvals     = eigenvals,
-                tracked_modes = tracked_modes,
-                mapping       = mapping,
-                final_mapping = final_idx,
+                eigenvals     = r.eigenvals,
+                tracked_modes = r.tracked_modes,
+                mapping       = r.mapping,
+                final_mapping = r.final_mapping,
             ))
+            point_data[ng_idx] = (
+                n_g           = ng,
+                amp_grid      = collect(amp_grid),
+                eigenvals     = r.eigenvals,
+                tracked_modes = r.tracked_modes,
+                mapping       = r.mapping,
+                final_mapping = r.final_mapping,
+            )
         end
 
-        # Persist.
         write_floquet(paths.floquet_h5;
-                      params_hash     = phash,
+                      params_hash     = narrow_phash,
                       omega_d         = phys.drive.omega_d,
                       method          = cfg.floquet.method,
                       reference       = cfg.floquet.reference,
@@ -228,18 +345,108 @@ module MISTOrchestrator
                                      get(cfg.metadata, :experiment_name, task_name),
                    device_name     = device_name,
                    task_name       = task_name,
-                   stage           = "A",
-                   params_hash     = phash,
+                   phase           = "floquet_basis",
+                   sweep_mode      = "grid",
+                   params_hash     = broad_phash,
+                   floquet_hash    = narrow_phash,
                    omega_d         = phys.drive.omega_d,
                    max_drive_amp   = max_drive_amp,
                    n_amp           = length(amp_grid),
                    n_ng            = length(per_ng),
                    floquet         = cfg.floquet)
 
-        verbose && println("[Stage A] wrote ", paths.floquet_h5)
-        return (; paths, charge_amp_grid = collect(amp_grid),
-                  max_drive_amp, per_ng,
-                  params_hash = phash, decision = :write)
+        verbose && println("[floquet/grid] wrote ", paths.floquet_h5)
+        return (; paths, mode = "grid", points, point_data,
+                  params_hash = broad_phash,
+                  decisions = Dict(paths.floquet_h5 => :write))
+    end
+
+    # ---- List mode: one floquet.h5 per point ------------------------------
+    function _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash;
+                                         device_name, task_name, verbose)
+        # Per-point amp grids and narrow hashes.
+        amp_grids   = Dict{Int, Any}()
+        narrow_hash = Dict{Int, String}()
+        candidates  = Tuple{String, Union{String, Nothing}}[]
+        for p in points
+            g = charge_amp_grid_for_point(phys, p, cfg.floquet.charge_amp_step)
+            amp_grids[p.point_idx] = g
+            h = floquet_params_hash(cfg, p.n_g, g)
+            narrow_hash[p.point_idx] = h
+            push!(candidates, (point_paths(paths, p).floquet, h))
+        end
+        decisions = overwrite_preflight!(candidates, cfg.sweep.overwrite_policy)
+
+        point_data = Dict{Int, NamedTuple}()  # keyed by point_idx
+
+        for (k, p) in enumerate(points)
+            pp     = point_paths(paths, p)
+            f_path = pp.floquet
+            g      = amp_grids[p.point_idx]
+            h      = narrow_hash[p.point_idx]
+            action = decisions[f_path]
+
+            if action == :skip && isfile(f_path)
+                verbose && println("[floquet/list] $k/$(length(points)): cache hit ($f_path)")
+                data = read_floquet(f_path)
+                e = first(data.per_ng)
+                point_data[p.point_idx] = (
+                    n_g           = e.n_g,
+                    amp_grid      = collect(g),
+                    eigenvals     = e.eigenvals,
+                    tracked_modes = e.tracked_modes,
+                    mapping       = e.mapping,
+                    final_mapping = e.final_mapping,
+                )
+                continue
+            end
+
+            verbose && println("[floquet/list] $k/$(length(points)): n_g = $(p.n_g), ",
+                               "amp_grid 0 .. ", round(last(g); sigdigits = 6),
+                               " (n_amp = $(length(g)))")
+            r = _compute_floquet_for_ng(cfg, phys, p.n_g, g; verbose = false)
+
+            mkpath(pp.point_root)
+            write_floquet(f_path;
+                          params_hash     = h,
+                          omega_d         = phys.drive.omega_d,
+                          method          = cfg.floquet.method,
+                          reference       = cfg.floquet.reference,
+                          charge_amp_grid = g,
+                          per_ng          = [(
+                              n_g           = float(p.n_g),
+                              ng_idx        = 1,
+                              eigenvals     = r.eigenvals,
+                              tracked_modes = r.tracked_modes,
+                              mapping       = r.mapping,
+                              final_mapping = r.final_mapping,
+                          )])
+
+            point_data[p.point_idx] = (
+                n_g           = float(p.n_g),
+                amp_grid      = collect(g),
+                eigenvals     = r.eigenvals,
+                tracked_modes = r.tracked_modes,
+                mapping       = r.mapping,
+                final_mapping = r.final_mapping,
+            )
+        end
+
+        # One sidecar meta.json at the task root summarising the list run.
+        write_meta(paths.meta;
+                   experiment_name = cfg.metadata === nothing ? task_name :
+                                     get(cfg.metadata, :experiment_name, task_name),
+                   device_name     = device_name,
+                   task_name       = task_name,
+                   phase           = "floquet_basis",
+                   sweep_mode      = "list",
+                   params_hash     = broad_phash,
+                   omega_d         = phys.drive.omega_d,
+                   n_points        = length(points),
+                   floquet         = cfg.floquet)
+
+        return (; paths, mode = "list", points, point_data,
+                  params_hash = broad_phash, decisions)
     end
 
     # =====================================================================
@@ -265,7 +472,7 @@ module MISTOrchestrator
         return out
     end
 
-    # Tracked-modes from `run_stage_a` may be either a `Vector{Vector{Qobj}}`
+    # Tracked-modes from `compute_floquet_basis` may be either a `Vector{Vector{Qobj}}`
     # (fresh in-memory result) or a 3-D `(n_amp, n_modes, n_states)` ComplexF64
     # array (re-read from `floquet.h5`). `analyze_floquet_evolution` calls
     # `.data` on each entry, so we wrap raw vectors in `Qobj`.
@@ -283,17 +490,17 @@ module MISTOrchestrator
     end
 
     # =====================================================================
-    # Stage B/C: per-point sesolve + Floquet projection + summary
+    # Projection sweep: per-point sesolve + Floquet projection + summary
     # =====================================================================
 
     """
-        run_stage_b(cfg; data_root, device_name, task_name, stage_a, verbose=false)
-            -> NamedTuple
+        run_projection_sweep(cfg; data_root, device_name, task_name,
+                              floquet_basis, verbose=false) -> NamedTuple
 
     For every expanded sweep point, run the lab-frame sesolve under the
-    point's `transmission_amp`, project onto the per-`n_g` Floquet modes from
-    `stage_a`, and persist the per-point and (in grid mode) summary
-    artifacts.
+    point's `transmission_amp`, project onto the per-`n_g` Floquet modes
+    carried by `floquet_basis` (the result of `compute_floquet_basis`), and
+    persist the per-point and (in grid mode) summary artifacts.
 
     Initial states are the bare basis states `|0>` and `|1>` of the transmon
     Hamiltonian, stored under `init_00` / `init_01`.
@@ -306,16 +513,17 @@ module MISTOrchestrator
       `(paths, points, t_list, decisions)` — `decisions[path]` is `:write`
       or `:skip` for each candidate artifact.
     """
-    function run_stage_b(cfg; data_root::AbstractString,
-                              device_name::AbstractString,
-                              task_name::AbstractString,
-                              stage_a,
-                              verbose::Bool = false)
+    function run_projection_sweep(cfg; data_root::AbstractString,
+                                       device_name::AbstractString,
+                                       task_name::AbstractString,
+                                       floquet_basis,
+                                       verbose::Bool = false)
         phys   = build_physics(cfg)
         points = expand_sweep(cfg.sweep)
         paths  = task_paths(data_root, device_name, task_name)
-        phash  = stage_a.params_hash
-        amp_grid = stage_a.charge_amp_grid
+        phash  = floquet_basis.params_hash    # broad mist_params_hash(cfg)
+        point_data = floquet_basis.point_data
+        mode = floquet_basis.mode
 
         # Time grid (matches MIST/sesolve.ipynb).
         use_pulse = phys.has_pulse
@@ -326,19 +534,27 @@ module MISTOrchestrator
                                   stop = float(stop_time)))
         n_t = length(t_list)
 
-        # Per-n_g lookup: tracked modes (normalized) + cached Hamiltonian.
-        per_ng_modes = Dict{Float64, Any}()
-        H_cache      = Dict{Float64, NamedTuple}()
-        for entry in stage_a.per_ng
-            per_ng_modes[entry.n_g] = _normalize_tracked_modes(entry.tracked_modes)
-            qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
-                                      Ej = phys.qubit_phys.Ej,
-                                      ng = entry.n_g)
-            H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
-            H_cache[entry.n_g] = (H = H, n_charge = n_charge)
+        # Lookup: point -> (amp_grid, tracked_modes, H, n_charge). H/n_charge
+        # are not persisted by the Floquet basis, so rebuild once per unique
+        # n_g here.
+        _key(p) = mode == "grid" ? p.ng_idx : p.point_idx
+        H_by_ng = Dict{Float64, NamedTuple}()
+        function _ham_for(ng)
+            get!(H_by_ng, float(ng)) do
+                qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
+                                          Ej = phys.qubit_phys.Ej,
+                                          ng = ng)
+                H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
+                (H = H, n_charge = n_charge)
+            end
         end
-        n_states = size(first(values(H_cache)).H, 1)
-        n_modes  = length(per_ng_modes[first(keys(per_ng_modes))][1])
+
+        # Probe shape from any entry.
+        sample_entry = first(values(point_data))
+        sample_modes = _normalize_tracked_modes(sample_entry.tracked_modes)
+        sample_H     = _ham_for(sample_entry.n_g).H
+        n_states = size(sample_H, 1)
+        n_modes  = length(sample_modes[1])
 
         # Initial states: bare |0>, |1>.
         inits_idx = [0, 1]
@@ -363,7 +579,7 @@ module MISTOrchestrator
         # ---- Grid-mode summary cache hit: short-circuit --------------------
         if cfg.sweep.mode == "grid" && decisions[paths.grid_summary_h5] == :skip &&
            isfile(paths.grid_summary_h5)
-            verbose && println("[Stage B] cache hit on grid summary: ",
+            verbose && println("[sweep] cache hit on grid summary: ",
                                paths.grid_summary_h5)
             return (; paths, points, t_list, decisions)
         end
@@ -388,12 +604,12 @@ module MISTOrchestrator
             if cfg.sweep.mode == "list"
                 pp = point_paths(paths, p)
                 if decisions[pp.evolution] == :skip && decisions[pp.populations] == :skip
-                    verbose && println("[Stage B] $k/$(length(points)): cache hit, skipping point")
+                    verbose && println("[sweep] $k/$(length(points)): cache hit, skipping point")
                     continue
                 end
             end
 
-            verbose && println("[Stage B] $k/$(length(points)): n_g=$(p.n_g)",
+            verbose && println("[sweep] $k/$(length(points)): n_g=$(p.n_g)",
                                ", transmission_amp=$(p.transmission_amp)")
 
             # Per-point drive + alpha trajectories.
@@ -418,9 +634,11 @@ module MISTOrchestrator
             end
             alpha_for = Dict(0 => alpha_g, 1 => alpha_e)
 
-            # Hamiltonian + tracked modes for this n_g.
-            Hc    = H_cache[p.n_g]
-            modes = per_ng_modes[p.n_g]
+            # Per-point Floquet-basis entry: amp_grid + tracked modes for this n_g.
+            entry      = point_data[_key(p)]
+            point_amps = entry.amp_grid
+            modes      = _normalize_tracked_modes(entry.tracked_modes)
+            Hc         = _ham_for(entry.n_g)
 
             # Per-init solve + projection.
             states_per_init = Dict{Int, Any}()
@@ -431,7 +649,7 @@ module MISTOrchestrator
                 A_q = t -> 2 * phys.coupling.g * abs(α(t))
                 sol = lab_frame_simulation(Hc.H, Hc.n_charge, ψ_init[i],
                                            t_list, phys.drive.omega_d, A_q)
-                pops = analyze_floquet_evolution(sol, modes, amp_grid, A_q)
+                pops = analyze_floquet_evolution(sol, modes, point_amps, A_q)
                 states_per_init[i] = sol.states
                 pops_per_init[i]   = pops
                 n_bar_per_init[i]  = [abs2(α(t)) for t in t_list]
@@ -488,40 +706,40 @@ module MISTOrchestrator
                 times = t_list,
                 pops_by_init  = grid_pops,
                 n_bar_by_init = grid_nbar)
-            verbose && println("[Stage B] wrote ", paths.grid_summary_h5)
+            verbose && println("[sweep] wrote ", paths.grid_summary_h5)
         end
 
         return (; paths, points, t_list, decisions)
     end
 
     # =====================================================================
-    # Top-level driver: Stage A then Stage B
+    # Top-level driver: Floquet basis then projection sweep
     # =====================================================================
 
     """
         run_mist_task(cfg; data_root, device_name, task_name, verbose=false)
             -> NamedTuple
 
-    Convenience driver: run Stage A (`run_stage_a`) then Stage B
-    (`run_stage_b`) for a single MIST task. Returns
-    `(stage_a, stage_b, paths)`.
+    Convenience driver: build the Floquet basis (`compute_floquet_basis`)
+    then run the projection sweep (`run_projection_sweep`) for a single
+    MIST task. Returns `(floquet_basis, sweep_result, paths)`.
     """
     function run_mist_task(cfg; data_root::AbstractString,
                                 device_name::AbstractString,
                                 task_name::AbstractString,
                                 verbose::Bool = false)
-        sa = run_stage_a(cfg;
-                         data_root = data_root,
-                         device_name = device_name,
-                         task_name   = task_name,
-                         verbose     = verbose)
-        sb = run_stage_b(cfg;
-                         data_root = data_root,
-                         device_name = device_name,
-                         task_name   = task_name,
-                         stage_a     = sa,
-                         verbose     = verbose)
-        return (; stage_a = sa, stage_b = sb, paths = sa.paths)
+        fb = compute_floquet_basis(cfg;
+                                   data_root   = data_root,
+                                   device_name = device_name,
+                                   task_name   = task_name,
+                                   verbose     = verbose)
+        sw = run_projection_sweep(cfg;
+                                  data_root     = data_root,
+                                  device_name   = device_name,
+                                  task_name     = task_name,
+                                  floquet_basis = fb,
+                                  verbose       = verbose)
+        return (; floquet_basis = fb, sweep_result = sw, paths = fb.paths)
     end
 
 end # module
