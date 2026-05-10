@@ -357,15 +357,22 @@ module MISTStorage
     #
     # Schemas:
     #
-    #  floquet.h5
+    #  floquet.h5  (schema mist-floquet-v2: stores raw eigenbasis + both
+    #               bare/adiabatic label sets so the projection method can
+    #               be switched at read time without recomputing)
     #    /                       (attrs) params_hash, omega_d, method,
-    #                                    reference, schema_version
+    #                                    schema_version
     #    /charge_amp_grid        (1-D Float64, shared across all n_g)
     #    /ng_<NNN>/              (attrs) n_g, ng_idx
-    #      eigenvals             (n_amp x n_modes, Float64)
-    #      modes                 (n_amp x n_modes x n_states, ComplexF64)
-    #      mapping               (n_modes, Int) -- initial bare->floquet mapping
-    #      final_mapping         (n_modes, Int)
+    #      raw_eigenvals         (n_amp x n_states, Float64)
+    #      raw_modes             (n_amp x n_states x n_states, ComplexF64)
+    #                            -- raw_modes[i, j, :] is the j-th eigenvector
+    #                               at amp i (column-major over states)
+    #      mapping               (n_modes, Int) -- initial bare->eigvec mapping at amp=0
+    #      labels_bare           (n_amp x n_modes, Int) -- bare-reference tracking
+    #      labels_adiabatic      (n_amp x n_modes, Int) -- adiabatic tracking
+    #      final_mapping_bare       (n_modes, Int)
+    #      final_mapping_adiabatic  (n_modes, Int)
     #
     #  evolution.h5  (one per (n_g, transmission_amp) point)
     #    /                       (attrs) params_hash, n_g, transmission_amp,
@@ -395,7 +402,7 @@ module MISTStorage
     #      pops                  (n_ng x n_amp x n_t x n_modes Float64)
     #      n_bar                 (n_ng x n_amp x n_t Float64, optional)
 
-    const _SCHEMA_FLOQUET     = "mist-floquet-v1"
+    const _SCHEMA_FLOQUET     = "mist-floquet-v2"
     const _SCHEMA_EVOLUTION   = "mist-evolution-v1"
     const _SCHEMA_POPULATIONS = "mist-populations-v1"
     const _SCHEMA_SUMMARY     = "mist-grid-summary-v1"
@@ -449,21 +456,29 @@ module MISTStorage
     # --------------- floquet.h5 ---------------
 
     """
-        write_floquet(path; params_hash, omega_d, method, reference,
+        write_floquet(path; params_hash, omega_d, method,
                       charge_amp_grid, per_ng)
 
-    Persist the Floquet-basis artifact. `per_ng` is a `Vector` of `NamedTuple`s, one
-    per swept n_g, each with fields:
+    Persist the Floquet-basis artifact (schema `mist-floquet-v2`). The file
+    stores the raw eigenbasis at every amp plus both bare and adiabatic
+    tracking-label sets, so the consumer can pick a projection reference at
+    read time without recomputing the spectrum.
 
-        (n_g, ng_idx, eigenvals, tracked_modes, mapping, final_mapping)
+    `per_ng` is a `Vector` of `NamedTuple`s, one per swept n_g, each with
+    fields:
 
-    where `eigenvals` is `(n_amp x n_modes)`, `tracked_modes[i][k]` is a
-    `Qobj`/vector for amplitude i, mode k, and `mapping`, `final_mapping` are
-    `Vector{Int}`.
+        (n_g, ng_idx, raw_eigenvals, raw_modes, mapping,
+         labels_bare, labels_adiabatic,
+         final_mapping_bare, final_mapping_adiabatic)
+
+    where `raw_eigenvals` is `(n_amp x n_states)` Float64,
+    `raw_modes[i, j, :]` is the j-th eigenvector at amp i (ComplexF64),
+    `mapping` is the bare->eigvec index map at amp=0, and
+    `labels_bare` / `labels_adiabatic` are `(n_amp x n_modes)` Int matrices
+    indexing into `raw_modes` along the j axis.
     """
     function write_floquet(path::AbstractString; params_hash::AbstractString,
                            omega_d::Real, method::AbstractString,
-                           reference::AbstractString,
                            charge_amp_grid::AbstractVector,
                            per_ng::AbstractVector)
         mkpath(dirname(path))
@@ -472,7 +487,6 @@ module MISTStorage
                 "params_hash"    => String(params_hash),
                 "omega_d"        => Float64(omega_d),
                 "method"         => String(method),
-                "reference"      => String(reference),
                 "schema_version" => _SCHEMA_FLOQUET,
             ))
             f["charge_amp_grid"] = collect(Float64, charge_amp_grid)
@@ -483,10 +497,13 @@ module MISTStorage
                     "n_g"    => Float64(entry.n_g),
                     "ng_idx" => Int(entry.ng_idx),
                 ))
-                g["eigenvals"]     = Array{Float64}(entry.eigenvals)
-                g["modes"]         = _pack_modes(entry.tracked_modes)
-                g["mapping"]       = collect(Int, entry.mapping)
-                g["final_mapping"] = collect(Int, entry.final_mapping)
+                g["raw_eigenvals"]            = Array{Float64}(entry.raw_eigenvals)
+                g["raw_modes"]                = Array{ComplexF64}(entry.raw_modes)
+                g["mapping"]                  = collect(Int, entry.mapping)
+                g["labels_bare"]              = Array{Int}(entry.labels_bare)
+                g["labels_adiabatic"]         = Array{Int}(entry.labels_adiabatic)
+                g["final_mapping_bare"]       = collect(Int, entry.final_mapping_bare)
+                g["final_mapping_adiabatic"]  = collect(Int, entry.final_mapping_adiabatic)
             end
         end
         return path
@@ -495,9 +512,10 @@ module MISTStorage
     """
         read_floquet(path) -> NamedTuple
 
-    Returns `(params_hash, omega_d, method, reference, charge_amp_grid,
-    per_ng)`, where `per_ng` is a `Vector{NamedTuple}` mirroring the writer
-    input (with `tracked_modes` returned as a 3-D `ComplexF64` array per n_g).
+    Returns `(params_hash, omega_d, method, charge_amp_grid, per_ng)`,
+    where `per_ng` is a `Vector{NamedTuple}` mirroring the writer input.
+    The caller picks `labels_bare` or `labels_adiabatic` at read time to
+    reconstruct tracked modes from `raw_modes`.
     """
     function read_floquet(path::AbstractString)
         h5open(path, "r") do f
@@ -505,23 +523,25 @@ module MISTStorage
             params_hash = String(read(attrs["params_hash"]))
             omega_d     = Float64(read(attrs["omega_d"]))
             method      = String(read(attrs["method"]))
-            reference   = String(read(attrs["reference"]))
             charge_amp_grid = read(f["charge_amp_grid"])
             per_ng = NamedTuple[]
             for name in keys(f)
                 startswith(name, "ng_") || continue
                 g = f[name]
                 push!(per_ng, (
-                    n_g           = Float64(read(attributes(g)["n_g"])),
-                    ng_idx        = Int(read(attributes(g)["ng_idx"])),
-                    eigenvals     = read(g["eigenvals"]),
-                    tracked_modes = read(g["modes"]),
-                    mapping       = read(g["mapping"]),
-                    final_mapping = read(g["final_mapping"]),
+                    n_g                     = Float64(read(attributes(g)["n_g"])),
+                    ng_idx                  = Int(read(attributes(g)["ng_idx"])),
+                    raw_eigenvals           = read(g["raw_eigenvals"]),
+                    raw_modes               = read(g["raw_modes"]),
+                    mapping                 = read(g["mapping"]),
+                    labels_bare             = read(g["labels_bare"]),
+                    labels_adiabatic        = read(g["labels_adiabatic"]),
+                    final_mapping_bare      = read(g["final_mapping_bare"]),
+                    final_mapping_adiabatic = read(g["final_mapping_adiabatic"]),
                 ))
             end
             sort!(per_ng, by = x -> x.ng_idx)
-            return (; params_hash, omega_d, method, reference, charge_amp_grid, per_ng)
+            return (; params_hash, omega_d, method, charge_amp_grid, per_ng)
         end
     end
 

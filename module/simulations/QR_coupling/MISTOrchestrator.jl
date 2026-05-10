@@ -6,7 +6,7 @@ module MISTOrchestrator
     using ..SimulationConfig: expand_sweep
     using ..MISTSemiclassical: lab_frame_simulation, analyze_floquet_evolution
     using ..Floquet: propagator_bare_mapping, propagator_track_spectrum,
-                     propagator_track_spectrum_bare
+                     propagator_track_spectrum_bare, floquet_propagator
 
     export build_physics, max_drive_amp_for_sweep, charge_amp_grid_for_sweep
     export charge_amp_grid_for_point
@@ -142,6 +142,17 @@ module MISTOrchestrator
         simParams = cfg.qubit.simParams,
     )
 
+    # Subset of `cfg.floquet` that influences the eigenbasis itself.
+    # `reference` is intentionally excluded: the v2 floquet.h5 stores both
+    # bare- and adiabatic-tracked label sets, so switching the projection
+    # reference at consumption time does not invalidate the cache.
+    _floquet_subset_for_hash(cfg) = (
+        method           = cfg.floquet.method,
+        charge_amp_step  = cfg.floquet.charge_amp_step,
+        M_replicas       = hasproperty(cfg.floquet, :M_replicas)  ? cfg.floquet.M_replicas  : nothing,
+        n_steps          = hasproperty(cfg.floquet, :n_steps)     ? cfg.floquet.n_steps     : nothing,
+    )
+
     """
         floquet_params_hash(cfg, n_g, amp_grid) -> String
 
@@ -149,18 +160,20 @@ module MISTOrchestrator
     per-point file). Depends only on:
       - qubit `Ec`, `Ej`, and `simParams` truncations
       - `drive.omega_d`
-      - the `floquet` block (method / reference / step / replicas / n_steps)
+      - the eigenbasis-affecting subset of `floquet`
+        (method / charge_amp_step / M_replicas / n_steps; **not** `reference`)
       - the `n_g` value
       - the realized `amp_grid`
 
-    Independent of pulse, time grid, dispersive shift, etc. Editing those
-    projection-sweep-only knobs therefore preserves the Floquet-basis cache.
+    Independent of pulse, time grid, dispersive shift, **and projection
+    reference** — switching `reference = "bare" <-> "adiabatic"` reuses the
+    same cached file.
     """
     function floquet_params_hash(cfg, n_g, amp_grid)
         return params_hash(
             _qubit_floquet_subset(cfg),
             cfg.drive.physicsParams.omega_d,
-            cfg.floquet,
+            _floquet_subset_for_hash(cfg),
             float(n_g),
             collect(amp_grid),
         )
@@ -177,7 +190,7 @@ module MISTOrchestrator
         return params_hash(
             _qubit_floquet_subset(cfg),
             cfg.drive.physicsParams.omega_d,
-            cfg.floquet,
+            _floquet_subset_for_hash(cfg),
             sort(unique(float.(n_gs))),
             collect(amp_grid),
         )
@@ -242,29 +255,113 @@ module MISTOrchestrator
     end
 
     # ---- Compute the per-n_g Floquet spectrum for a single Hamiltonian ----
+    #
+    # v2 path: at every amp we run `floquet_propagator` once and use the same
+    # eigenbasis to build BOTH bare-reference and adiabatic-reference label
+    # tracks. The raw eigenvals / eigenvectors and both label sets are
+    # returned, so the persisted `floquet.h5` is independent of the
+    # projection reference and `_select_reference` reconstructs the chosen
+    # tracked modes downstream.
     function _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
         qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
                                   Ej = phys.qubit_phys.Ej,
                                   ng = ng)
         H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
 
-        mapping, _, _, _, _ =
+        mapping, _, _, _, ψ_bare =
             propagator_bare_mapping(H, n_charge, phys.drive.omega_d;
                                     verbose = false)
 
-        if cfg.floquet.reference == "adiabatic"
-            eigenvals, tracked_modes, final_idx =
-                propagator_track_spectrum(H, n_charge, phys.drive.omega_d,
-                                          collect(amp_grid), mapping;
-                                          verbose = verbose)
-        else  # "bare"
-            eigenvals, tracked_modes, final_idx =
-                propagator_track_spectrum_bare(H, n_charge, phys.drive.omega_d,
-                                               collect(amp_grid), mapping;
-                                               verbose = verbose)
+        amps      = collect(amp_grid)
+        n_amp     = length(amps)
+        n_states  = size(H, 1)
+        n_modes   = length(mapping)
+
+        raw_eigenvals     = Array{Float64}(undef, n_amp, n_states)
+        raw_modes         = Array{ComplexF64}(undef, n_amp, n_states, n_states)
+        labels_bare       = Array{Int}(undef, n_amp, n_modes)
+        labels_adiabatic  = Array{Int}(undef, n_amp, n_modes)
+
+        # Bare reference states (fixed across amps).
+        ψ_ref_bare = [ψ_bare[mapping[k]] for k in 1:n_modes]
+
+        cur_adi = copy(mapping)
+        ψ_prev  = nothing
+
+        verbose && println("    tracking $n_modes modes over $n_amp amps ",
+                           "(bare + adiabatic, single eigensolve per amp)")
+
+        for (i, amp) in enumerate(amps)
+            λ, ψ, _ = floquet_propagator(H, n_charge, phys.drive.omega_d, amp;
+                                         verbose = false)
+            @views raw_eigenvals[i, :] .= real.(λ)
+            for j in 1:n_states
+                @views raw_modes[i, j, :] .= ψ[j].data
+            end
+
+            # Bare-reference labels: max overlap with fixed bare states.
+            for k in 1:n_modes
+                bestj, bestov = 1, 0.0
+                ref = ψ_ref_bare[k].data
+                for j in 1:n_states
+                    ov = abs2(dot(ref, ψ[j].data))
+                    if ov > bestov; bestov = ov; bestj = j; end
+                end
+                labels_bare[i, k] = bestj
+            end
+
+            # Adiabatic-reference labels: max overlap with previous step.
+            if i == 1
+                for k in 1:n_modes
+                    labels_adiabatic[1, k] = mapping[k]
+                end
+                cur_adi .= mapping
+            else
+                for k in 1:n_modes
+                    prev = ψ_prev[cur_adi[k]].data
+                    bestj, bestov = cur_adi[k], 0.0
+                    for j in 1:n_states
+                        ov = abs2(dot(prev, ψ[j].data))
+                        if ov > bestov; bestov = ov; bestj = j; end
+                    end
+                    labels_adiabatic[i, k] = bestj
+                    cur_adi[k] = bestj
+                end
+            end
+            ψ_prev = ψ
         end
-        return (; H, n_charge, eigenvals, tracked_modes, mapping,
-                  final_mapping = final_idx)
+
+        final_mapping_bare      = collect(@view labels_bare[end, :])
+        final_mapping_adiabatic = collect(@view labels_adiabatic[end, :])
+
+        return (; H, n_charge, mapping,
+                  raw_eigenvals, raw_modes,
+                  labels_bare, labels_adiabatic,
+                  final_mapping_bare, final_mapping_adiabatic)
+    end
+
+    # Reconstruct (eigenvals, tracked_modes, final_mapping) for a chosen
+    # reference ("bare" or "adiabatic") from a `_compute_floquet_for_ng`
+    # result or a re-read floquet.h5 entry. Both shapes carry `raw_modes`,
+    # `raw_eigenvals`, `labels_bare`, `labels_adiabatic`,
+    # `final_mapping_bare`, `final_mapping_adiabatic`.
+    function _select_reference(r, reference::AbstractString)
+        labels = reference == "adiabatic" ? r.labels_adiabatic : r.labels_bare
+        final  = reference == "adiabatic" ? r.final_mapping_adiabatic :
+                                            r.final_mapping_bare
+        n_amp, n_modes = size(labels)
+        eigenvals     = Matrix{Float64}(undef, n_amp, n_modes)
+        tracked_modes = Vector{Vector{Any}}(undef, n_amp)
+        for i in 1:n_amp
+            row = Vector{Any}(undef, n_modes)
+            for k in 1:n_modes
+                j = labels[i, k]
+                eigenvals[i, k] = r.raw_eigenvals[i, j]
+                row[k] = Qobj(ComplexF64.(@view r.raw_modes[i, j, :]))
+            end
+            tracked_modes[i] = row
+        end
+        return (; eigenvals, tracked_modes, final_mapping = collect(Int, final))
     end
 
     # ---- Grid mode: one shared floquet.h5 ---------------------------------
@@ -294,15 +391,18 @@ module MISTOrchestrator
             verbose && println("[floquet/grid] cache hit: ", paths.floquet_h5)
             data = read_floquet(paths.floquet_h5)
             for entry in data.per_ng
+                # Reconstruct tracked modes for the chosen reference from the
+                # raw eigenbasis + label matrices stored in the v2 file.
+                sel = _select_reference(entry, cfg.floquet.reference)
                 # H/n_charge are not persisted — rebuild on demand in the
                 # projection sweep.
                 point_data[entry.ng_idx] = (
                     n_g           = entry.n_g,
                     amp_grid      = collect(amp_grid),
-                    eigenvals     = entry.eigenvals,
-                    tracked_modes = entry.tracked_modes,
+                    eigenvals     = sel.eigenvals,
+                    tracked_modes = sel.tracked_modes,
                     mapping       = entry.mapping,
-                    final_mapping = entry.final_mapping,
+                    final_mapping = sel.final_mapping,
                 )
             end
             return (; paths, mode = "grid", points, point_data,
@@ -332,12 +432,15 @@ module MISTOrchestrator
                     r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid;
                                                 verbose = false)
                     per_ng[k] = (
-                        n_g           = ng,
-                        ng_idx        = ng_idx,
-                        eigenvals     = r.eigenvals,
-                        tracked_modes = r.tracked_modes,
-                        mapping       = r.mapping,
-                        final_mapping = r.final_mapping,
+                        n_g                     = ng,
+                        ng_idx                  = ng_idx,
+                        raw_eigenvals           = r.raw_eigenvals,
+                        raw_modes               = r.raw_modes,
+                        mapping                 = r.mapping,
+                        labels_bare             = r.labels_bare,
+                        labels_adiabatic        = r.labels_adiabatic,
+                        final_mapping_bare      = r.final_mapping_bare,
+                        final_mapping_adiabatic = r.final_mapping_adiabatic,
                     )
                 end
             finally
@@ -345,13 +448,14 @@ module MISTOrchestrator
             end
             for k in 1:N
                 e = per_ng[k]
+                sel = _select_reference(e, cfg.floquet.reference)
                 point_data[e.ng_idx] = (
                     n_g           = e.n_g,
                     amp_grid      = collect(amp_grid),
-                    eigenvals     = e.eigenvals,
-                    tracked_modes = e.tracked_modes,
+                    eigenvals     = sel.eigenvals,
+                    tracked_modes = sel.tracked_modes,
                     mapping       = e.mapping,
-                    final_mapping = e.final_mapping,
+                    final_mapping = sel.final_mapping,
                 )
             end
         else
@@ -360,20 +464,24 @@ module MISTOrchestrator
                 verbose && println("[floquet/grid] n_g = $ng (ng_idx = $ng_idx)")
                 r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
                 per_ng[k] = (
-                    n_g           = ng,
-                    ng_idx        = ng_idx,
-                    eigenvals     = r.eigenvals,
-                    tracked_modes = r.tracked_modes,
-                    mapping       = r.mapping,
-                    final_mapping = r.final_mapping,
+                    n_g                     = ng,
+                    ng_idx                  = ng_idx,
+                    raw_eigenvals           = r.raw_eigenvals,
+                    raw_modes               = r.raw_modes,
+                    mapping                 = r.mapping,
+                    labels_bare             = r.labels_bare,
+                    labels_adiabatic        = r.labels_adiabatic,
+                    final_mapping_bare      = r.final_mapping_bare,
+                    final_mapping_adiabatic = r.final_mapping_adiabatic,
                 )
+                sel = _select_reference(r, cfg.floquet.reference)
                 point_data[ng_idx] = (
                     n_g           = ng,
                     amp_grid      = collect(amp_grid),
-                    eigenvals     = r.eigenvals,
-                    tracked_modes = r.tracked_modes,
+                    eigenvals     = sel.eigenvals,
+                    tracked_modes = sel.tracked_modes,
                     mapping       = r.mapping,
-                    final_mapping = r.final_mapping,
+                    final_mapping = sel.final_mapping,
                 )
             end
         end
@@ -382,7 +490,6 @@ module MISTOrchestrator
                       params_hash     = narrow_phash,
                       omega_d         = phys.drive.omega_d,
                       method          = cfg.floquet.method,
-                      reference       = cfg.floquet.reference,
                       charge_amp_grid = amp_grid,
                       per_ng          = per_ng)
 
@@ -436,13 +543,14 @@ module MISTOrchestrator
                 verbose && println("[floquet/list] $k/$(length(points)): cache hit ($f_path)")
                 data = read_floquet(f_path)
                 e = first(data.per_ng)
+                sel = _select_reference(e, cfg.floquet.reference)
                 point_data[p.point_idx] = (
                     n_g           = e.n_g,
                     amp_grid      = collect(g),
-                    eigenvals     = e.eigenvals,
-                    tracked_modes = e.tracked_modes,
+                    eigenvals     = sel.eigenvals,
+                    tracked_modes = sel.tracked_modes,
                     mapping       = e.mapping,
-                    final_mapping = e.final_mapping,
+                    final_mapping = sel.final_mapping,
                 )
                 continue
             end
@@ -457,24 +565,27 @@ module MISTOrchestrator
                           params_hash     = h,
                           omega_d         = phys.drive.omega_d,
                           method          = cfg.floquet.method,
-                          reference       = cfg.floquet.reference,
                           charge_amp_grid = g,
                           per_ng          = [(
-                              n_g           = float(p.n_g),
-                              ng_idx        = 1,
-                              eigenvals     = r.eigenvals,
-                              tracked_modes = r.tracked_modes,
-                              mapping       = r.mapping,
-                              final_mapping = r.final_mapping,
+                              n_g                     = float(p.n_g),
+                              ng_idx                  = 1,
+                              raw_eigenvals           = r.raw_eigenvals,
+                              raw_modes               = r.raw_modes,
+                              mapping                 = r.mapping,
+                              labels_bare             = r.labels_bare,
+                              labels_adiabatic        = r.labels_adiabatic,
+                              final_mapping_bare      = r.final_mapping_bare,
+                              final_mapping_adiabatic = r.final_mapping_adiabatic,
                           )])
 
+            sel = _select_reference(r, cfg.floquet.reference)
             point_data[p.point_idx] = (
                 n_g           = float(p.n_g),
                 amp_grid      = collect(g),
-                eigenvals     = r.eigenvals,
-                tracked_modes = r.tracked_modes,
+                eigenvals     = sel.eigenvals,
+                tracked_modes = sel.tracked_modes,
                 mapping       = r.mapping,
-                final_mapping = r.final_mapping,
+                final_mapping = sel.final_mapping,
             )
         end
 
@@ -582,17 +693,21 @@ module MISTOrchestrator
 
         # Lookup: point -> (amp_grid, tracked_modes, H, n_charge). H/n_charge
         # are not persisted by the Floquet basis, so rebuild once per unique
-        # n_g here.
+        # n_g here. Pre-populated below so it can be read concurrently from
+        # the threaded sweep loop without locking.
         _key(p) = mode == "grid" ? p.ng_idx : p.point_idx
         H_by_ng = Dict{Float64, NamedTuple}()
-        function _ham_for(ng)
-            get!(H_by_ng, float(ng)) do
-                qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
-                                          Ej = phys.qubit_phys.Ej,
-                                          ng = ng)
-                H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
-                (H = H, n_charge = n_charge)
-            end
+        function _build_ham(ng)
+            qphys = TransmonPhyParams(Ec = phys.qubit_phys.Ec,
+                                      Ej = phys.qubit_phys.Ej,
+                                      ng = ng)
+            H, n_charge, _ = build_transmon_hamiltonian(qphys, phys.qubit_sim)
+            (H = H, n_charge = n_charge)
+        end
+        _ham_for(ng) = H_by_ng[float(ng)]
+        for entry in values(point_data)
+            ng = float(entry.n_g)
+            haskey(H_by_ng, ng) || (H_by_ng[ng] = _build_ham(ng))
         end
 
         # Probe shape from any entry.
@@ -643,7 +758,11 @@ module MISTOrchestrator
         end
 
         # ---- Main sweep ----------------------------------------------------
-        for (k, p) in enumerate(points)
+        # Per-point work, factored out so we can call it from a serial or
+        # threaded loop. All HDF5 writes go through `io_lock` because HDF5.jl
+        # is not thread-safe even across separate files.
+        io_lock = ReentrantLock()
+        function _run_point(k, p)
             # In list mode, we can skip the point only when both per-point
             # files are valid cache hits. In grid mode we always recompute
             # because the summary needs every point.
@@ -651,7 +770,7 @@ module MISTOrchestrator
                 pp = point_paths(paths, p)
                 if decisions[pp.evolution] == :skip && decisions[pp.populations] == :skip
                     verbose && println("[sweep] $k/$(length(points)): cache hit, skipping point")
-                    continue
+                    return
                 end
             end
 
@@ -712,14 +831,17 @@ module MISTOrchestrator
             if cfg.sweep.mode == "grid"
                 ev_path = grid_point_h5(paths, p)
                 if decisions[ev_path] == :write
-                    write_evolution(ev_path;
-                        params_hash = phash, point = p,
-                        omega_d = phys.drive.omega_d, times = t_list,
-                        inits   = inits_states,
-                        n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1],
-                        alpha_g = alpha_g_vec,       alpha_e = alpha_e_vec)
+                    lock(io_lock) do
+                        write_evolution(ev_path;
+                            params_hash = phash, point = p,
+                            omega_d = phys.drive.omega_d, times = t_list,
+                            inits   = inits_states,
+                            n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1],
+                            alpha_g = alpha_g_vec,       alpha_e = alpha_e_vec)
+                    end
                 end
-                # Accumulate into summary buffers.
+                # Accumulate into summary buffers. Each point writes a
+                # disjoint (ng_idx, amp_idx) slice, so this is race-free.
                 for i in inits_idx
                     grid_pops[i][p.ng_idx, p.amp_idx, :, :] = pops_per_init[i]
                     grid_nbar[i][p.ng_idx, p.amp_idx, :]    = n_bar_per_init[i]
@@ -727,19 +849,44 @@ module MISTOrchestrator
             else  # list
                 pp = point_paths(paths, p)
                 if decisions[pp.evolution] == :write
-                    write_evolution(pp.evolution;
-                        params_hash = phash, point = p,
-                        omega_d = phys.drive.omega_d, times = t_list,
-                        inits   = inits_states,
-                        n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1],
-                        alpha_g = alpha_g_vec,       alpha_e = alpha_e_vec)
+                    lock(io_lock) do
+                        write_evolution(pp.evolution;
+                            params_hash = phash, point = p,
+                            omega_d = phys.drive.omega_d, times = t_list,
+                            inits   = inits_states,
+                            n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1],
+                            alpha_g = alpha_g_vec,       alpha_e = alpha_e_vec)
+                    end
                 end
                 if decisions[pp.populations] == :write
-                    write_populations(pp.populations;
-                        params_hash = phash, point = p, times = t_list,
-                        inits   = inits_pops,
-                        n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1])
+                    lock(io_lock) do
+                        write_populations(pp.populations;
+                            params_hash = phash, point = p, times = t_list,
+                            inits   = inits_pops,
+                            n_bar_g = n_bar_per_init[0], n_bar_e = n_bar_per_init[1])
+                    end
                 end
+            end
+            return
+        end
+
+        nthreads = Threads.nthreads()
+        use_threads = nthreads > 1 && length(points) > 1
+        if use_threads
+            verbose && println("[sweep] threading over $(length(points)) points on ",
+                               "$nthreads threads")
+            blas_prev = BLAS.get_num_threads()
+            BLAS.set_num_threads(1)
+            try
+                Threads.@threads :static for k in 1:length(points)
+                    _run_point(k, points[k])
+                end
+            finally
+                BLAS.set_num_threads(blas_prev)
+            end
+        else
+            for (k, p) in enumerate(points)
+                _run_point(k, p)
             end
         end
 
