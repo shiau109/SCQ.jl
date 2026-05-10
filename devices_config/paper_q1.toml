@@ -11,7 +11,7 @@ type = "transmon"
     [components.qubit1.physicsParams]
     Ec = 1.260               # Charging energy (GHz)
     Ej = 42.49                # Josephson energy (GHz)
-    ng = 0.13                  # Gate charge (dimensionless)
+    ng = 0.05                  # Gate charge (dimensionless)
 
 
 [components.res1]

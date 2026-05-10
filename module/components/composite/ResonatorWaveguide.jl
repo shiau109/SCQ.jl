@@ -213,7 +213,7 @@
     returned by `shaped_readout_field` (uses `L.t` and `L.a`).
 
     Useful for turning a discretely sampled intracavity trajectory into a
-    callable suitable for `lab_frame_simulation` / `rwa_simulation`.
+    callable suitable for `lab_frame_simulation`.
     """
     function make_alpha_interp(ts::AbstractVector{<:Real}, as::AbstractVector{<:Number})
         tsf = collect(Float64, ts)

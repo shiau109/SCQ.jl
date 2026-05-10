@@ -3,7 +3,7 @@ module Transmon
 
     export TransmonPhyParams, TransmonSimParams
     export build_transmon_hamiltonian, build_transmon_ops
-    export transmon_approx, Ej_eff, get_diagonal_elements
+    export transmon_approx, Ej_eff
 
     # Define the physical reality of the Transmon
     Base.@kwdef struct TransmonPhyParams

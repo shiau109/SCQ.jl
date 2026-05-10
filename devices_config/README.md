@@ -104,7 +104,7 @@ using .Transmon, .Resonator, .TransmonResonator, .Driving, .SimulationConfig
 
 cfg = load_mist_config(
     "devices_config/paper_q1.toml",
-    "MIST/task_config/paper_q1_square.toml",
+    "MIST/task_config/paper_q1_v2_example.toml",
 )
 
 t_params = TransmonPhyParams(;          cfg.qubit.physicsParams...)
@@ -113,9 +113,13 @@ res      = ResonatorPhyParams(;         cfg.resonator.physicsParams...)
 coupling = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
 drive    = DrivingPhyParams(;           cfg.drive.physicsParams...)
 
-cfg.mist.method      # "propagator"
-cfg.time             # NamedTuple or nothing
-cfg.sweep            # NamedTuple or nothing
+cfg.floquet.method        # "propagator" | "Shirley"
+cfg.floquet.charge_amp_step
+cfg.pulse                 # NamedTuple or nothing (constant drive)
+cfg.time                  # (stop_time, period_multiplier)
+cfg.sweep.mode            # "grid" | "list"
+cfg.sweep.grid            # NamedTuple or nothing
+cfg.sweep.list            # Vector{NamedTuple} or nothing
 ```
 
 For a single-component task (e.g. eigenstate), use
@@ -129,7 +133,7 @@ readout pulse shaping, use `load_readout_config(device, task)` and access
 |----------|---------------------------|
 | `load_device_config(path)` | `components`, `interactions`, `drives` |
 | `load_eigenstate_config(dev, task)` | `metadata`, `component` |
-| `load_mist_config(dev, task)` | `metadata`, `qubit`, `resonator`, `coupling`, `drive`, `waveguide`, `mist`, `time`, `sweep` |
+| `load_mist_config(dev, task)` | `metadata`, `qubit`, `resonator`, `coupling`, `drive`, `waveguide`, `floquet`, `pulse`, `time`, `sweep` |
 | `load_readout_config(dev, task)` | `metadata`, `resonator`, `drive`, `waveguide`, `pulse`, `readout` |
 
 All loaders return `NamedTuple`s. Optional sections are `nothing` when absent.

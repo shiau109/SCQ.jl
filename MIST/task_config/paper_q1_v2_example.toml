@@ -1,0 +1,66 @@
+# ==========================================
+# v2 MIST task — unified grid + list sweep with checkpointing
+# Loader: SimulationConfig.load_mist_config
+# ==========================================
+
+[metadata]
+experiment_name = "paper_q1_three_step_v2_example"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+drive_name     = "res1_microwave"
+
+# Hilbert-space truncation per component (numerical convergence knobs).
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+# ── Floquet (Stage A) ──────────────────────────────────────────────────────
+[floquet]
+method          = "propagator"   # "propagator" | "Shirley"
+n_steps         = 1000           # propagator only
+# M_replicas    = 12             # Shirley only
+reference       = "adiabatic"    # "adiabatic" | "bare"
+charge_amp_step = 0.0628         # GHz; upper bound derived from sweep
+
+# ── Pulse envelope (Stage B). Optional. Drop the whole [pulse] block to
+#    fall back to a constant cavity drive. ─────────────────────────────────
+[pulse]
+shape            = "ThreeStep"   # "Square" | "TwoStep" | "ThreeStep"
+phase_correction = false
+
+  [pulse.timing]
+  time           = 6000   # Total pulse-trajectory duration (ns)
+  ti             = 0      # Pulse start (ns)
+  Du             = 4000   # Main pulse end / step duration (ns)
+  first_step_Du  = 100    # First correction step (ns); TwoStep / ThreeStep
+  third_step_Du  = 100    # Third correction step (ns); ThreeStep only
+  samples_per_ns = 10     # Time-grid resolution (points per ns)
+
+# ── sesolve time grid (Stage C) ────────────────────────────────────────────
+[time]
+stop_time         = 6000
+period_multiplier = 50
+
+# ── Sweep specification ────────────────────────────────────────────────────
+[sweep]
+mode             = "list"        # "grid" | "list"
+overwrite_policy = "ask"         # "ask" | "skip" | "force"
+
+  # Used when mode = "grid": Cartesian product of these axes.
+  [sweep.grid]
+  n_g              = { min = 0.0, max = 0.5,  length = 92 }
+  transmission_amp = { min = 0.0, max = 0.05, length = 20 }
+
+  # Used when mode = "list": explicit (n_g, transmission_amp) points.
+  # An entry with transmission_amp = 0 is equivalent to a Stage-A-only
+  # debug point (no time evolution to perform).
+  [[sweep.list]]
+  n_g              = 0.0
+  transmission_amp = 0.03
+
+  [[sweep.list]]
+  n_g              = 0.25
+  transmission_amp = 0.03

@@ -4,6 +4,7 @@ using TOML
 
 export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
 export load_qr_coupling_config
+export expand_sweep
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -210,85 +211,6 @@ function load_eigenstate_config(device_path::String, task_path::String)
 end
 
 """
-    load_mist_config(device_path, task_path) → NamedTuple
-
-Unified loader for all MIST tasks (Floquet spectrum, time-dependent, sweep).
-Returns a consistent shape with `nothing` for absent optional sections:
-- `metadata`: experiment metadata
-- `qubit`, `resonator`, `coupling`, `drive`: device components
-- `mist`: (method, coeff_step, reference, Shirley, propagator)
-- `time`: (stop_time, period_multiplier) or `nothing`
-- `sweep`: (ng_length, A_length, photon_max) or `nothing`
-
-## Task TOML format
-```toml
-[metadata]
-experiment_name = "propagator_spectrum"
-
-[target]
-qubit_name = "qubit1"
-resonator_name = "res1"
-coupling_name = "q1_r1_coupling"
-drive_name = "res1_microwave"
-
-[MIST]
-method = "propagator"       # "propagator" or "Shirley"
-coeff_step = 0.0628          # Amplitude sweep step (GHz)
-reference = "adiabatic"      # "adiabatic" or "bare"
-
-[MIST.Shirley]
-M_replicas = 12              # Only needed when method = "Shirley"
-
-[MIST.propagator]
-n_steps = 1000               # Only needed when method = "propagator"
-
-[time]                        # Optional — needed for time-dependent sims
-stop_time = 4000
-period_multiplier = 50
-
-[sweep]                       # Optional — if absent, single-point run
-ng_length = 92
-A_length = 20
-photon_max = 1000
-```
-"""
-function load_mist_config(device_path::String, task_path::String)
-    dev  = load_device_config(device_path)
-    task = TOML.parsefile(task_path)
-
-    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
-
-    target_sec = task["target"]
-    qname = target_sec["qubit_name"]
-    rname = target_sec["resonator_name"]
-    qubit     = _attach_sim_params(dev.components[Symbol(qname)], task, qname)
-    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
-    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
-    drive     = dev.drives[Symbol(target_sec["drive_name"])]
-    waveguide = _find_waveguide(dev.interactions, rname)
-
-    # --- [MIST] section ---
-    mist_sec = task["MIST"]
-    mist_params = Dict{Symbol,Any}()
-    # Collect shared (scalar) params — skip sub-tables
-    for (k, v) in mist_sec
-        v isa Dict || (mist_params[Symbol(k)] = v)
-    end
-    # Method-specific sub-tables
-    mist_params[:Shirley] = haskey(mist_sec, "Shirley") ?
-        _dict_to_namedtuple(mist_sec["Shirley"]) : nothing
-    mist_params[:propagator] = haskey(mist_sec, "propagator") ?
-        _dict_to_namedtuple(mist_sec["propagator"]) : nothing
-    mist = NamedTuple{Tuple(keys(mist_params))}(Tuple(values(mist_params)))
-
-    # --- Optional sections ---
-    time_params = haskey(task, "time") ? _dict_to_namedtuple(task["time"]) : nothing
-    sweep_params = haskey(task, "sweep") ? _dict_to_namedtuple(task["sweep"]) : nothing
-
-    return (; metadata, qubit, resonator, coupling, drive, waveguide, mist, time=time_params, sweep=sweep_params)
-end
-
-"""
     load_qr_coupling_config(device_path, task_path) → NamedTuple
 
 Load an undriven qubit-resonator coupling task. Returns:
@@ -435,6 +357,260 @@ end
 
 # ═══════════════════════════════════════════════════════════════════════
 # Utilities
+# ═══════════════════════════════════════════════════════════════════════
+
+"""
+    load_mist_config(device_path, task_path) → NamedTuple
+
+Loader for the MIST task schema used by the unified MIST orchestrator
+(grid + list sweeps with checkpointing).
+
+Returns a NamedTuple with fields:
+
+- `metadata`  : `[metadata]` block (`experiment_name`, ...) or `nothing`
+- `qubit, resonator, coupling, drive, waveguide` : device components,
+  with `[simParams.<name>]` overlays applied
+- `floquet`   : `(method, M_replicas, n_steps, reference, charge_amp_step)`
+                where `M_replicas` / `n_steps` may be `nothing` when not
+                relevant to `method`
+- `pulse`     : flat NamedTuple ready to splat into `PulseShapeParams`,
+                or `nothing` if `[pulse]` is absent (caller falls back to
+                a constant drive)
+- `time`      : `(stop_time, period_multiplier)`
+- `sweep`     : `(mode, overwrite_policy, grid, list)` — exactly one of
+                `grid` / `list` is non-`nothing`, matching `mode`
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "paper_q1_three_step_sweep"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+drive_name     = "res1_microwave"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[floquet]
+method          = "propagator"   # "propagator" | "Shirley"
+M_replicas      = 12             # Shirley only (optional)
+n_steps         = 1000           # propagator only (optional)
+reference       = "adiabatic"    # "adiabatic" | "bare"
+charge_amp_step = 0.0628         # GHz
+
+[pulse]                          # Optional; if absent → constant drive
+shape            = "ThreeStep"
+phase_correction = false
+  [pulse.timing]
+  time = 6000; ti = 0; Du = 4000
+  first_step_Du = 800; third_step_Du = 800
+  samples_per_ns = 10
+
+[time]
+stop_time         = 6000
+period_multiplier = 50
+
+[sweep]
+mode             = "grid"        # "grid" | "list"
+overwrite_policy = "ask"         # "ask" | "skip" | "force"
+
+  [sweep.grid]
+  n_g              = { min = 0.0, max = 0.5, length = 92 }
+  transmission_amp = { min = 0.0, max = 0.05, length = 20 }
+
+  [[sweep.list]]
+  n_g = 0.0;  transmission_amp = 0.0
+
+  [[sweep.list]]
+  n_g = 0.25; transmission_amp = 0.03
+```
+"""
+function load_mist_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    target_sec = task["target"]
+    qname = target_sec["qubit_name"]
+    rname = target_sec["resonator_name"]
+    qubit     = _attach_sim_params(dev.components[Symbol(qname)], task, qname)
+    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
+    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
+    drive     = dev.drives[Symbol(target_sec["drive_name"])]
+    waveguide = _find_waveguide(dev.interactions, rname)
+
+    # --- [floquet] ---
+    haskey(task, "floquet") || error("load_mist_config: missing required [floquet] section")
+    f = task["floquet"]
+    method     = String(f["method"])
+    method in ("propagator", "Shirley") ||
+        error("load_mist_config: floquet.method must be \"propagator\" or \"Shirley\"; got \"$method\"")
+    reference  = String(get(f, "reference", "adiabatic"))
+    reference in ("adiabatic", "bare") ||
+        error("load_mist_config: floquet.reference must be \"adiabatic\" or \"bare\"; got \"$reference\"")
+    haskey(f, "charge_amp_step") ||
+        error("load_mist_config: missing required floquet.charge_amp_step")
+    floquet = (
+        method          = method,
+        reference       = reference,
+        charge_amp_step = Float64(f["charge_amp_step"]),
+        M_replicas      = haskey(f, "M_replicas") ? Int(f["M_replicas"])  : nothing,
+        n_steps         = haskey(f, "n_steps")    ? Int(f["n_steps"])     : nothing,
+    )
+
+    # --- [pulse] (optional) ---
+    pulse = if haskey(task, "pulse")
+        ps = task["pulse"]
+        timing = get(ps, "timing", Dict{String,Any}())
+        d = Dict{Symbol,Any}()
+        # `shape` in TOML maps to `pulse_shape` kwarg of PulseShapeParams.
+        if haskey(ps, "shape")
+            d[:pulse_shape] = ps["shape"]
+        elseif haskey(ps, "pulse_shape")
+            d[:pulse_shape] = ps["pulse_shape"]
+        end
+        if haskey(ps, "phase_correction")
+            d[:phase_correction] = ps["phase_correction"]
+        end
+        for (k, v) in timing
+            d[Symbol(k)] = v
+        end
+        NamedTuple{Tuple(keys(d))}(Tuple(values(d)))
+    else
+        nothing
+    end
+
+    # --- [time] ---
+    haskey(task, "time") || error("load_mist_config: missing required [time] section")
+    time_params = _dict_to_namedtuple(task["time"])
+
+    # --- [sweep] ---
+    haskey(task, "sweep") || error("load_mist_config: missing required [sweep] section")
+    sweep = _parse_sweep_section(task["sweep"])
+
+    return (; metadata, qubit, resonator, coupling, drive, waveguide,
+              floquet, pulse, time = time_params, sweep)
+end
+
+"""
+    _parse_sweep_section(sw::Dict) → NamedTuple
+
+Internal helper: validate and shape the `[sweep]` section into
+`(mode, overwrite_policy, grid, list)`.
+"""
+function _parse_sweep_section(sw::Dict)
+    mode = String(get(sw, "mode", "grid"))
+    mode in ("grid", "list") ||
+        error("sweep.mode must be \"grid\" or \"list\"; got \"$mode\"")
+
+    overwrite_policy = String(get(sw, "overwrite_policy", "ask"))
+    overwrite_policy in ("ask", "skip", "force") ||
+        error("sweep.overwrite_policy must be \"ask\", \"skip\", or \"force\"; got \"$overwrite_policy\"")
+
+    grid = nothing
+    list = nothing
+
+    if mode == "grid"
+        haskey(sw, "grid") || error("sweep.mode = \"grid\" requires [sweep.grid] section")
+        g = sw["grid"]
+        haskey(g, "n_g")              || error("sweep.grid: missing n_g axis")
+        haskey(g, "transmission_amp") || error("sweep.grid: missing transmission_amp axis")
+        grid = (
+            n_g              = _parse_axis(g["n_g"]),
+            transmission_amp = _parse_axis(g["transmission_amp"]),
+        )
+    else  # list
+        haskey(sw, "list") || error("sweep.mode = \"list\" requires [[sweep.list]] entries")
+        raw = sw["list"]
+        raw isa AbstractVector || error("sweep.list must be an array of tables ([[sweep.list]])")
+        pts = NamedTuple{(:n_g, :transmission_amp), Tuple{Float64, Float64}}[]
+        for (i, p) in enumerate(raw)
+            haskey(p, "n_g")              || error("sweep.list entry $i: missing n_g")
+            haskey(p, "transmission_amp") || error("sweep.list entry $i: missing transmission_amp")
+            push!(pts, (n_g = Float64(p["n_g"]),
+                        transmission_amp = Float64(p["transmission_amp"])))
+        end
+        list = pts
+    end
+
+    return (; mode, overwrite_policy, grid, list)
+end
+
+"""
+    _parse_axis(spec) → NamedTuple
+
+Parse a single sweep axis. Accepts either an inline table
+`{ min = 0.0, max = 0.5, length = 92 }` or an explicit array
+of values `[0.0, 0.1, 0.2]` (TOML inline arrays also acceptable).
+Returns `(min, max, length)` for a range, or `(values,)` for explicit.
+"""
+function _parse_axis(spec)
+    if spec isa Dict
+        haskey(spec, "min")    || error("axis spec: missing 'min'")
+        haskey(spec, "max")    || error("axis spec: missing 'max'")
+        haskey(spec, "length") || error("axis spec: missing 'length'")
+        return (kind = :range,
+                min    = Float64(spec["min"]),
+                max    = Float64(spec["max"]),
+                length = Int(spec["length"]))
+    elseif spec isa AbstractVector
+        return (kind = :values, values = collect(Float64, spec))
+    else
+        error("axis spec must be a table {min,max,length} or an array of values; got $(typeof(spec))")
+    end
+end
+
+"""
+    expand_sweep(sweep) → Vector{NamedTuple}
+
+Materialize the `(n_g, transmission_amp)` points implied by `sweep`.
+
+- `grid` mode: Cartesian product over the two axes. Each entry carries
+  `(n_g, transmission_amp, ng_idx, amp_idx)` (1-based indices into the
+  original axes) so callers can index multidimensional output arrays
+  without extra bookkeeping.
+- `list` mode: one entry per `[[sweep.list]]` row, with `(n_g,
+  transmission_amp, point_idx)` (1-based).
+
+The result is a flat vector — the orchestrator can iterate it directly,
+group by `n_g` for Stage A reuse, etc.
+"""
+function expand_sweep(sweep)
+    if sweep.mode == "grid"
+        ng_axis  = _materialize_axis(sweep.grid.n_g)
+        amp_axis = _materialize_axis(sweep.grid.transmission_amp)
+        out = NamedTuple[]
+        for (i, ng) in enumerate(ng_axis), (j, amp) in enumerate(amp_axis)
+            push!(out, (n_g = ng, transmission_amp = amp,
+                        ng_idx = i, amp_idx = j))
+        end
+        return out
+    elseif sweep.mode == "list"
+        return [(n_g = p.n_g, transmission_amp = p.transmission_amp,
+                 point_idx = i)
+                for (i, p) in enumerate(sweep.list)]
+    else
+        error("unknown sweep.mode \"$(sweep.mode)\"")
+    end
+end
+
+function _materialize_axis(ax)
+    if ax.kind == :range
+        return collect(range(ax.min, ax.max; length = ax.length))
+    elseif ax.kind == :values
+        return ax.values
+    else
+        error("unknown axis kind $(ax.kind)")
+    end
+end
+
+# ═══════════════════════════════════════════════════════════════════════
+# Pretty-printing & directory listing
 # ═══════════════════════════════════════════════════════════════════════
 
 """

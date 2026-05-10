@@ -20,8 +20,8 @@ n_energy_cut = 12   # Energy basis truncation
 
 [MIST]
 method = "propagator" # Or Shirley
-coeff_step = 0.00628       # Amplitude sweep step (GHz)
-reference = "adiabatic" # "adiabatic" (step-by-step overlap) or "bare" (compare to bare modes)
+coeff_step = 0.0628       # Amplitude sweep step (GHz)
+reference = "bare" # "adiabatic" (step-by-step overlap) or "bare" (compare to bare modes)
 
 [MIST.Shirley]
 M_replicas = 12            # Only method is Shirley

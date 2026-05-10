@@ -247,7 +247,7 @@ to a constant `coherent_resonator_field` drive.
 - `load_device_config(path)` — generic device parser, returns nested NamedTuples.
 - **Task-specific loaders** combine device + task config, extracting only relevant components:
   - `load_eigenstate_config(device_path, task_path)` — single component
-  - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, mist, time?, sweep?)
+  - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
   - `load_readout_config(device_path, task_path)` — readout pulse-shaping loader (resonator, drive, pulse, readout)
 - Each returns a NamedTuple. No unit conversion. Optional sections are `nothing` when absent.
 
@@ -263,16 +263,17 @@ t_sim    = TransmonSimParams(; cfg.component.simParams...)
 ```
 
 ```julia
-cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_merge_task.toml")
+cfg = load_mist_config("devices_config/paper_q1.toml", "MIST/task_config/paper_q1_v2_example.toml")
 t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
 res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
 coupling  = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
 drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
-cfg.mist.method       # "propagator" or "Shirley"
-cfg.mist.coeff_step   # amplitude sweep step
-cfg.time              # NamedTuple or nothing
-cfg.sweep             # NamedTuple or nothing
+cfg.floquet.method        # "propagator" or "Shirley"
+cfg.floquet.charge_amp_step
+cfg.pulse                 # NamedTuple or nothing
+cfg.time                  # (stop_time, period_multiplier)
+cfg.sweep.mode            # "grid" or "list"
 ```
 
 ### 4.4 Typical TOML Config Structure
@@ -359,8 +360,8 @@ See **§4.5** for the Device + Task config format and examples.
 - **Key functions:**
   - `load_device_config(file)` → NamedTuple with `components`, `interactions`, `drives`
   - `load_eigenstate_config(device, task)` → single-component task config
-  - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, mist, time?, sweep?)
-  - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars). The `[readout]` section is **optional**: when absent, both `pulse` and `readout` are `nothing`, allowing the same loader to be called on plain MIST task files alongside `load_mist_config` (callers branch on `pulse === nothing` to fall back to a constant drive). This is what `MIST/sesolve.ipynb` does to support both constant and pulse-shaped drives in one notebook.
+  - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
+  - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars). The `[readout]` section is **optional**: when absent, both `pulse` and `readout` are `nothing`.
   - `print_device_config(cfg)` — pretty-print device config
   - `list_configs(dir)` — list `.toml` files
 - **Converting to physics structs** — done in notebook code via Julia splatting:
@@ -388,14 +389,15 @@ See **§4.5** for the Device + Task config format and examples.
   include("module/SimulationConfig.jl")
   using .Transmon, .Resonator, .TransmonResonator, .Driving, .MISTSemiclassical, .SimulationConfig
 
-  cfg = load_mist_config("devices_config/new_device.toml", "MIST/task_config/new_merge_task.toml")
-  print_device_config(load_device_config("devices_config/new_device.toml"))
+  cfg = load_mist_config("devices_config/paper_q1.toml", "MIST/task_config/paper_q1_v2_example.toml")
+  print_device_config(load_device_config("devices_config/paper_q1.toml"))
   t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
   res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
   coupling  = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
   drive     = DrivingPhyParams(; cfg.drive.physicsParams...)
-  cfg.mist.method       # "propagator" or "Shirley"
-  cfg.mist.coeff_step   # amplitude sweep step
+  cfg.floquet.method        # "propagator" or "Shirley"
+  cfg.floquet.charge_amp_step
+  cfg.sweep.mode            # "grid" or "list"
   ```
 - **Readout pulse-shaping usage:**
   ```julia
