@@ -310,26 +310,72 @@ module MISTOrchestrator
                       decisions = Dict(paths.floquet_h5 => :skip))
         end
 
-        per_ng = NamedTuple[]
-        for (ng_idx, ng) in unique_ngs
-            verbose && println("[floquet/grid] n_g = $ng (ng_idx = $ng_idx)")
-            r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
-            push!(per_ng, (
-                n_g           = ng,
-                ng_idx        = ng_idx,
-                eigenvals     = r.eigenvals,
-                tracked_modes = r.tracked_modes,
-                mapping       = r.mapping,
-                final_mapping = r.final_mapping,
-            ))
-            point_data[ng_idx] = (
-                n_g           = ng,
-                amp_grid      = collect(amp_grid),
-                eigenvals     = r.eigenvals,
-                tracked_modes = r.tracked_modes,
-                mapping       = r.mapping,
-                final_mapping = r.final_mapping,
-            )
+        # Parallelise across unique n_g. Each task writes only its own slot,
+        # so no locking is needed; the single floquet.h5 write happens after
+        # the loop. We drop BLAS threads to 1 while threading to avoid
+        # oversubscription (eigensolves inside `_compute_floquet_for_ng` call
+        # multi-threaded BLAS by default).
+        N = length(unique_ngs)
+        per_ng = Vector{NamedTuple}(undef, N)
+        nthreads = Threads.nthreads()
+        use_threads = nthreads > 1 && N > 1
+        if use_threads
+            verbose && println("[floquet/grid] threading over $N n_g values on ",
+                               "$nthreads threads")
+            blas_prev = BLAS.get_num_threads()
+            BLAS.set_num_threads(1)
+            try
+                Threads.@threads :static for k in 1:N
+                    ng_idx, ng = unique_ngs[k]
+                    verbose && println("[floquet/grid] (tid $(Threads.threadid())) ",
+                                       "n_g = $ng (ng_idx = $ng_idx)")
+                    r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid;
+                                                verbose = false)
+                    per_ng[k] = (
+                        n_g           = ng,
+                        ng_idx        = ng_idx,
+                        eigenvals     = r.eigenvals,
+                        tracked_modes = r.tracked_modes,
+                        mapping       = r.mapping,
+                        final_mapping = r.final_mapping,
+                    )
+                end
+            finally
+                BLAS.set_num_threads(blas_prev)
+            end
+            for k in 1:N
+                e = per_ng[k]
+                point_data[e.ng_idx] = (
+                    n_g           = e.n_g,
+                    amp_grid      = collect(amp_grid),
+                    eigenvals     = e.eigenvals,
+                    tracked_modes = e.tracked_modes,
+                    mapping       = e.mapping,
+                    final_mapping = e.final_mapping,
+                )
+            end
+        else
+            for k in 1:N
+                ng_idx, ng = unique_ngs[k]
+                verbose && println("[floquet/grid] n_g = $ng (ng_idx = $ng_idx)")
+                r = _compute_floquet_for_ng(cfg, phys, ng, amp_grid; verbose)
+                per_ng[k] = (
+                    n_g           = ng,
+                    ng_idx        = ng_idx,
+                    eigenvals     = r.eigenvals,
+                    tracked_modes = r.tracked_modes,
+                    mapping       = r.mapping,
+                    final_mapping = r.final_mapping,
+                )
+                point_data[ng_idx] = (
+                    n_g           = ng,
+                    amp_grid      = collect(amp_grid),
+                    eigenvals     = r.eigenvals,
+                    tracked_modes = r.tracked_modes,
+                    mapping       = r.mapping,
+                    final_mapping = r.final_mapping,
+                )
+            end
         end
 
         write_floquet(paths.floquet_h5;
