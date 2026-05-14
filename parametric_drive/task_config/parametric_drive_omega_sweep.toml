@@ -27,17 +27,17 @@ dim = 10
 
 # ── Base flux modulation (omega_flux is swept; other params fixed) ────────────
 [flux]
-DC_flux    = 0.0    # DC flux bias (Phi/Phi_0)
-A_flux     = 0.15    # AC flux amplitude (Phi/Phi_0)
-omega_flux = 1.95422771  # Placeholder — overridden by sweep at runtime (rad/ns)
+DC_flux    = 0.01    # DC flux bias (Phi/Phi_0)
+A_flux     = 0.17    # AC flux amplitude (Phi/Phi_0)
+omega_flux = 2.0172  # Placeholder — overridden by sweep at runtime (rad/ns)
 phi_flux   = 0.0
 d          = 0.0
 
 # ── Sweep over omega_flux ─────────────────────────────────────────────────────
 [sweep]
 param        = "omega_flux"     # which flux parameter to sweep
-start        = 1.953              # rad/ns
-stop         = 1.957              # rad/ns
+start        = 2.02              # rad/ns
+stop         = 2.03              # rad/ns
 num_points   = 20
 
 # ── Decay rates ───────────────────────────────────────────────────────────────

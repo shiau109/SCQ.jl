@@ -36,5 +36,5 @@ target_1 = "qubit1"
 target_2 = "res1"
 
     [interactions.q1_r1_coupling.physicsParams]
-    g     = 0.1256637       # Transverse coupling strength (GHz)
+    g     = 0.36       # Transverse coupling strength (GHz)
     X_eff = 0.0         # Dispersive shift chi (GHz); fill in after diagonalisation
