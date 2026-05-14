@@ -12,6 +12,7 @@ module MISTStorage
     export write_evolution, read_evolution
     export write_populations, read_populations
     export write_grid_summary, read_grid_summary
+    export references_in, inspect_artifact
 
     # ═══════════════════════════════════════════════════════════════════════
     # Filename-safe parameter formatting
@@ -66,8 +67,8 @@ module MISTStorage
     #      <task_name>/
     #        task.toml
     #        meta.json
-    #        floquet.h5
     #        grid/                          (only when sweep.mode = "grid")
+    #          floquet.h5
     #          evolution/
     #            i003_j005_<point_label>.h5
     #          populations/
@@ -103,8 +104,8 @@ module MISTStorage
 
       device_root, task_root          - parent + task folder
       device_toml, task_toml, meta    - snapshot files
-      floquet_h5                      - single floquet-basis artifact (grid mode)
       grid_root, grid_evolution_dir,
+        floquet_h5                    - single floquet-basis artifact (grid mode)
         grid_populations_dir,
         grid_summary_h5               - grid-mode subtree
       list_root                       - list-mode subtree (per-point dirs are
@@ -120,8 +121,8 @@ module MISTStorage
             device_toml           = joinpath(droot, "device.toml"),
             task_toml             = joinpath(troot, "task.toml"),
             meta                  = joinpath(troot, "meta.json"),
-            floquet_h5            = joinpath(troot, "floquet.h5"),
             grid_root             = joinpath(troot, "grid"),
+            floquet_h5            = joinpath(troot, "grid", "floquet.h5"),
             grid_evolution_dir    = joinpath(troot, "grid", "evolution"),
             grid_populations_dir  = joinpath(troot, "grid", "populations"),
             grid_summary_h5       = joinpath(troot, "grid", "populations", "summary.h5"),
@@ -307,7 +308,12 @@ module MISTStorage
 
         if policy == "skip"
             for (p, _) in conflicts
-                @warn "MISTStorage: keeping existing artifact (hash mismatch or unverifiable) under skip policy" path=p
+                refs = _read_reference_labels(p)
+                if isempty(refs)
+                    @warn "MISTStorage: keeping existing artifact (hash mismatch or unverifiable) under skip policy" path=p
+                else
+                    @warn "MISTStorage: keeping existing artifact (hash mismatch or unverifiable) under skip policy" path=p references=refs
+                end
                 decisions[p] = :skip
             end
             return OverwriteDecision(decisions)
@@ -316,7 +322,9 @@ module MISTStorage
         # policy == "ask": one batched prompt.
         println(out, "── MISTStorage: $(length(conflicts)) existing artifact(s) conflict with the current run ──")
         for (p, _) in conflicts
-            println(out, "  $p")
+            refs = _read_reference_labels(p)
+            suffix = isempty(refs) ? "" : "   [refs: " * join(refs, ", ") * "]"
+            println(out, "  $p$suffix")
         end
         print(out, "Overwrite ALL of the above? [y/N] ")
         flush(out)
@@ -347,6 +355,99 @@ module MISTStorage
         end
     end
 
+    # Best-effort: enumerate the projection-reference labels (e.g. "bare",
+    # "adiabatic") stored inside an existing HDF5 artifact. Used by
+    # `overwrite_preflight!` to surface, in the conflict prompt / warning,
+    # *which* references the on-disk file currently carries so the user can
+    # decide whether overwriting is actually destructive.
+    #
+    # Recognised v3 layouts:
+    #   - floquet.h5     : `/ng_<NNN>/labels/<ref>/...`
+    #   - populations.h5 : `/init_<NN>/<ref>/floquet_pops`
+    #   - summary.h5     : `/init_<NN>/<ref>/pops`
+    # Returns an empty `Vector{String}` for unreadable / unrelated files.
+    function _read_reference_labels(path::AbstractString)
+        refs = String[]
+        try
+            h5open(path, "r") do f
+                seen = Set{String}()
+                for name in keys(f)
+                    if startswith(name, "ng_")
+                        g = f[name]
+                        if haskey(g, "labels")
+                            for r in keys(g["labels"])
+                                push!(seen, String(r))
+                            end
+                        end
+                    elseif startswith(name, "init_")
+                        g = f[name]
+                        for child in keys(g)
+                            child == "n_bar" && continue
+                            push!(seen, String(child))
+                        end
+                    end
+                end
+                append!(refs, sort!(collect(seen)))
+            end
+        catch
+            # leave refs empty
+        end
+        return refs
+    end
+
+    """
+        references_in(path) -> Vector{String}
+
+    List the projection-reference labels (e.g. `"bare"`, `"adiabatic"`)
+    stored inside a MIST HDF5 artifact. Recognises all v3 layouts —
+    `floquet.h5`, `populations.h5`, and grid `summary.h5`. Returns an
+    empty vector for unrelated or unreadable files (including
+    `evolution.h5`, which is reference-agnostic).
+    """
+    references_in(path::AbstractString) = _read_reference_labels(path)
+
+    """
+        inspect_artifact(path; io = stdout) -> NamedTuple
+
+    Pretty-print a one-line summary of a MIST HDF5 artifact and return the
+    salient metadata as a NamedTuple. Useful from the REPL / notebook to
+    confirm what an on-disk file actually contains without launching an
+    external viewer.
+
+    Reported fields (when present): `params_hash`, `schema_version`,
+    `references`, and the file size.
+    """
+    function inspect_artifact(path::AbstractString; io::IO = stdout)
+        if !isfile(path)
+            println(io, "[missing] $path")
+            return (; path, exists = false)
+        end
+        hash    = _read_hash_attr(path)
+        refs    = _read_reference_labels(path)
+        schema  = _read_schema_attr(path)
+        size_kb = round(filesize(path) / 1024; digits = 1)
+        ref_str = isempty(refs) ? "(none)" : join(refs, ", ")
+        println(io, "[ok] $path")
+        println(io, "     schema      = ", schema === nothing ? "?" : schema)
+        println(io, "     params_hash = ", hash   === nothing ? "?" : hash)
+        println(io, "     references  = ", ref_str)
+        println(io, "     size        = $(size_kb) KiB")
+        return (; path, exists = true, params_hash = hash,
+                  schema_version = schema, references = refs,
+                  size_bytes = filesize(path))
+    end
+
+    function _read_schema_attr(path::AbstractString)
+        try
+            return h5open(path, "r") do f
+                haskey(attributes(f), "schema_version") ?
+                    String(read(attributes(f)["schema_version"])) : nothing
+            end
+        catch
+            return nothing
+        end
+    end
+
     # ═══════════════════════════════════════════════════════════════════════
     # HDF5 payload I/O (PR-3a)
     # ═══════════════════════════════════════════════════════════════════════
@@ -357,22 +458,7 @@ module MISTStorage
     #
     # Schemas:
     #
-    #  floquet.h5  (schema mist-floquet-v2: stores raw eigenbasis + both
-    #               bare/adiabatic label sets so the projection method can
-    #               be switched at read time without recomputing)
-    #    /                       (attrs) params_hash, omega_d, method,
-    #                                    schema_version
-    #    /charge_amp_grid        (1-D Float64, shared across all n_g)
-    #    /ng_<NNN>/              (attrs) n_g, ng_idx
-    #      raw_eigenvals         (n_amp x n_states, Float64)
-    #      raw_modes             (n_amp x n_states x n_states, ComplexF64)
-    #                            -- raw_modes[i, j, :] is the j-th eigenvector
-    #                               at amp i (column-major over states)
-    #      mapping               (n_modes, Int) -- initial bare->eigvec mapping at amp=0
-    #      labels_bare           (n_amp x n_modes, Int) -- bare-reference tracking
-    #      labels_adiabatic      (n_amp x n_modes, Int) -- adiabatic tracking
-    #      final_mapping_bare       (n_modes, Int)
-    #      final_mapping_adiabatic  (n_modes, Int)
+    #  (Detailed v3 schema documented below near the writer functions.)
     #
     #  evolution.h5  (one per (n_g, transmission_amp) point)
     #    /                       (attrs) params_hash, n_g, transmission_amp,
@@ -386,26 +472,45 @@ module MISTStorage
     #    /init_<I>/              I = 0,1,...
     #      states                (n_t x n_states, ComplexF64)
     #
-    #  populations.h5  (one per (n_g, transmission_amp) point)
-    #    /                       (attrs) params_hash, n_g, transmission_amp, schema_version
-    #    /times                  (n_t Float64)
-    #    /n_bar_g, /n_bar_e      (n_t Float64, optional)
-    #    /init_<I>/
-    #      floquet_pops          (n_t x n_modes Float64)
-    #
-    #  grid/populations/summary.h5
-    #    /                       (attrs) params_hash, omega_d, schema_version
-    #    /n_g_axis               (n_ng Float64)
-    #    /transmission_amp_axis  (n_amp Float64)
-    #    /times                  (n_t Float64)
-    #    /init_<I>/
-    #      pops                  (n_ng x n_amp x n_t x n_modes Float64)
-    #      n_bar                 (n_ng x n_amp x n_t Float64, optional)
+    #  floquet.h5 / populations.h5 / grid summary.h5 schemas: see writer
+    #  docstrings below (schemas mist-floquet-v3, mist-populations-v2,
+    #  mist-grid-summary-v2).
 
-    const _SCHEMA_FLOQUET     = "mist-floquet-v2"
+    #  floquet.h5  (schema mist-floquet-v3: per-reference subgroups so new
+    #               projection methods can be added without a schema bump)
+    #    /                       (attrs) params_hash, omega_d, method,
+    #                                    schema_version
+    #    /charge_amp_grid        (1-D Float64, shared across all n_g)
+    #    /ng_<NNN>/              (attrs) n_g, ng_idx
+    #      raw_eigenvals         (n_amp x n_states, Float64)
+    #      raw_modes             (n_amp x n_states x n_states, ComplexF64)
+    #                            -- raw_modes[i, j, :] is the j-th eigenvector
+    #                               at amp i (column-major over states)
+    #      mapping               (n_modes, Int) -- initial bare->eigvec at amp=0
+    #      labels/<ref>/         one subgroup per registered reference
+    #                            (e.g. "bare", "adiabatic")
+    #        labels              (n_amp x n_modes, Int)
+    #        final_mapping       (n_modes, Int)
+    #
+    #  evolution.h5 / grid/evolution/*.h5
+    #    (unchanged — raw states are projection-method-agnostic)
+    #
+    #  populations.h5  (schema mist-populations-v2)
+    #    /                       (attrs) params_hash, n_g, transmission_amp,
+    #                                    schema_version
+    #    /times, /n_bar_g, /n_bar_e
+    #    /init_<II>/<ref>/floquet_pops  (n_t x n_modes Float64)
+    #
+    #  grid/populations/summary.h5  (schema mist-grid-summary-v2)
+    #    /                       (attrs) params_hash, omega_d, schema_version
+    #    /n_g_axis, /transmission_amp_axis, /times
+    #    /init_<II>/n_bar        (n_ng x n_amp x n_t Float64, optional)
+    #    /init_<II>/<ref>/pops   (n_ng x n_amp x n_t x n_modes Float64)
+
+    const _SCHEMA_FLOQUET     = "mist-floquet-v3"
     const _SCHEMA_EVOLUTION   = "mist-evolution-v1"
-    const _SCHEMA_POPULATIONS = "mist-populations-v1"
-    const _SCHEMA_SUMMARY     = "mist-grid-summary-v1"
+    const _SCHEMA_POPULATIONS = "mist-populations-v2"
+    const _SCHEMA_SUMMARY     = "mist-grid-summary-v2"
 
     # --------------- helpers ---------------
 
@@ -459,23 +564,25 @@ module MISTStorage
         write_floquet(path; params_hash, omega_d, method,
                       charge_amp_grid, per_ng)
 
-    Persist the Floquet-basis artifact (schema `mist-floquet-v2`). The file
-    stores the raw eigenbasis at every amp plus both bare and adiabatic
-    tracking-label sets, so the consumer can pick a projection reference at
-    read time without recomputing the spectrum.
+    Persist the Floquet-basis artifact (schema `mist-floquet-v3`). The file
+    stores the raw eigenbasis at every amp and a per-reference subgroup of
+    tracking labels, so the consumer picks a projection reference at read
+    time without recomputing the spectrum, and new reference methods can be
+    added without bumping the schema.
 
     `per_ng` is a `Vector` of `NamedTuple`s, one per swept n_g, each with
     fields:
 
         (n_g, ng_idx, raw_eigenvals, raw_modes, mapping,
-         labels_bare, labels_adiabatic,
-         final_mapping_bare, final_mapping_adiabatic)
+         labels :: Dict{String, AbstractMatrix{<:Integer}},
+         final_mapping :: Dict{String, AbstractVector{<:Integer}})
 
     where `raw_eigenvals` is `(n_amp x n_states)` Float64,
     `raw_modes[i, j, :]` is the j-th eigenvector at amp i (ComplexF64),
-    `mapping` is the bare->eigvec index map at amp=0, and
-    `labels_bare` / `labels_adiabatic` are `(n_amp x n_modes)` Int matrices
-    indexing into `raw_modes` along the j axis.
+    `mapping` is the bare->eigvec index map at amp=0, and the keys of
+    `labels` / `final_mapping` are the registered reference names
+    (e.g. "bare", "adiabatic"). Each `labels[ref]` is `(n_amp x n_modes)`,
+    each `final_mapping[ref]` is `(n_modes,)`.
     """
     function write_floquet(path::AbstractString; params_hash::AbstractString,
                            omega_d::Real, method::AbstractString,
@@ -497,13 +604,17 @@ module MISTStorage
                     "n_g"    => Float64(entry.n_g),
                     "ng_idx" => Int(entry.ng_idx),
                 ))
-                g["raw_eigenvals"]            = Array{Float64}(entry.raw_eigenvals)
-                g["raw_modes"]                = Array{ComplexF64}(entry.raw_modes)
-                g["mapping"]                  = collect(Int, entry.mapping)
-                g["labels_bare"]              = Array{Int}(entry.labels_bare)
-                g["labels_adiabatic"]         = Array{Int}(entry.labels_adiabatic)
-                g["final_mapping_bare"]       = collect(Int, entry.final_mapping_bare)
-                g["final_mapping_adiabatic"]  = collect(Int, entry.final_mapping_adiabatic)
+                g["raw_eigenvals"] = Array{Float64}(entry.raw_eigenvals)
+                g["raw_modes"]     = Array{ComplexF64}(entry.raw_modes)
+                g["mapping"]       = collect(Int, entry.mapping)
+                lg = create_group(g, "labels")
+                for (ref, lbl) in entry.labels
+                    haskey(entry.final_mapping, ref) ||
+                        error("write_floquet: missing final_mapping for reference \"$ref\"")
+                    rg = create_group(lg, String(ref))
+                    rg["labels"]        = Array{Int}(lbl)
+                    rg["final_mapping"] = collect(Int, entry.final_mapping[ref])
+                end
             end
         end
         return path
@@ -513,9 +624,9 @@ module MISTStorage
         read_floquet(path) -> NamedTuple
 
     Returns `(params_hash, omega_d, method, charge_amp_grid, per_ng)`,
-    where `per_ng` is a `Vector{NamedTuple}` mirroring the writer input.
-    The caller picks `labels_bare` or `labels_adiabatic` at read time to
-    reconstruct tracked modes from `raw_modes`.
+    where each `per_ng` entry mirrors the writer input with `labels` /
+    `final_mapping` returned as `Dict{String, ...}` keyed by reference
+    name. Use `keys(per_ng[i].labels)` to discover available references.
     """
     function read_floquet(path::AbstractString)
         h5open(path, "r") do f
@@ -528,16 +639,24 @@ module MISTStorage
             for name in keys(f)
                 startswith(name, "ng_") || continue
                 g = f[name]
+                labels        = Dict{String, Matrix{Int}}()
+                final_mapping = Dict{String, Vector{Int}}()
+                if haskey(g, "labels")
+                    lg = g["labels"]
+                    for ref in keys(lg)
+                        rg = lg[ref]
+                        labels[String(ref)]        = read(rg["labels"])
+                        final_mapping[String(ref)] = read(rg["final_mapping"])
+                    end
+                end
                 push!(per_ng, (
-                    n_g                     = Float64(read(attributes(g)["n_g"])),
-                    ng_idx                  = Int(read(attributes(g)["ng_idx"])),
-                    raw_eigenvals           = read(g["raw_eigenvals"]),
-                    raw_modes               = read(g["raw_modes"]),
-                    mapping                 = read(g["mapping"]),
-                    labels_bare             = read(g["labels_bare"]),
-                    labels_adiabatic        = read(g["labels_adiabatic"]),
-                    final_mapping_bare      = read(g["final_mapping_bare"]),
-                    final_mapping_adiabatic = read(g["final_mapping_adiabatic"]),
+                    n_g           = Float64(read(attributes(g)["n_g"])),
+                    ng_idx        = Int(read(attributes(g)["ng_idx"])),
+                    raw_eigenvals = read(g["raw_eigenvals"]),
+                    raw_modes     = read(g["raw_modes"]),
+                    mapping       = read(g["mapping"]),
+                    labels        = labels,
+                    final_mapping = final_mapping,
                 ))
             end
             sort!(per_ng, by = x -> x.ng_idx)
@@ -633,8 +752,10 @@ module MISTStorage
         write_populations(path; params_hash, point, times, inits,
                           n_bar_g = nothing, n_bar_e = nothing)
 
-    `inits` is `Dict{Int, NamedTuple}`; each value must carry
-    `floquet_pops::AbstractMatrix` of size `(n_t, n_modes)`.
+    Per-point populations file (schema `mist-populations-v2`). Each entry of
+    `inits` is a `Dict{Int, NamedTuple}` whose payload carries
+    `floquet_pops::Dict{String, AbstractMatrix}` keyed by reference name,
+    each matrix of size `(n_t, n_modes)`.
     """
     function write_populations(path::AbstractString; params_hash::AbstractString,
                                point,
@@ -655,7 +776,10 @@ module MISTStorage
             for (i, payload) in inits
                 gname = "init_" * lpad(Int(i), 2, '0')
                 g = create_group(f, gname)
-                g["floquet_pops"] = Array{Float64}(payload.floquet_pops)
+                for (ref, pops) in payload.floquet_pops
+                    rg = create_group(g, String(ref))
+                    rg["floquet_pops"] = Array{Float64}(pops)
+                end
             end
         end
         return path
@@ -663,6 +787,9 @@ module MISTStorage
 
     """
         read_populations(path) -> NamedTuple
+
+    `inits[i].floquet_pops` is a `Dict{String, Matrix{Float64}}` keyed by
+    reference name.
     """
     function read_populations(path::AbstractString)
         h5open(path, "r") do f
@@ -672,7 +799,12 @@ module MISTStorage
                 startswith(name, "init_") || continue
                 idx = parse(Int, name[6:end])
                 g = f[name]
-                inits[idx] = (floquet_pops = read(g["floquet_pops"]),)
+                pops = Dict{String, Matrix{Float64}}()
+                for ref in keys(g)
+                    rg = g[ref]
+                    pops[String(ref)] = read(rg["floquet_pops"])
+                end
+                inits[idx] = (floquet_pops = pops,)
             end
             return (
                 params_hash      = String(read(a["params_hash"])),
@@ -693,9 +825,11 @@ module MISTStorage
                            n_g_axis, transmission_amp_axis, times,
                            pops_by_init, n_bar_by_init = nothing)
 
-    `pops_by_init` is `Dict{Int, Array{Float64,4}}` of shape
-    `(n_ng, n_amp, n_t, n_modes)`. Optional `n_bar_by_init` is
-    `Dict{Int, Array{Float64,3}}` of shape `(n_ng, n_amp, n_t)`.
+    Schema `mist-grid-summary-v2`. `pops_by_init` is
+    `Dict{Int, Dict{String, Array{Float64,4}}}` (init_idx -> reference name
+    -> 4-D `(n_ng, n_amp, n_t, n_modes)` array). Optional `n_bar_by_init` is
+    `Dict{Int, Array{Float64,3}}` of shape `(n_ng, n_amp, n_t)` and is
+    reference-independent.
     """
     function write_grid_summary(path::AbstractString; params_hash::AbstractString,
                                 omega_d::Real,
@@ -714,12 +848,15 @@ module MISTStorage
             f["n_g_axis"]              = collect(Float64, n_g_axis)
             f["transmission_amp_axis"] = collect(Float64, transmission_amp_axis)
             f["times"]                 = collect(Float64, times)
-            for (i, pops) in pops_by_init
+            for (i, pops_by_ref) in pops_by_init
                 gname = "init_" * lpad(Int(i), 2, '0')
                 g = create_group(f, gname)
-                g["pops"] = Array{Float64}(pops)
                 if n_bar_by_init !== nothing && haskey(n_bar_by_init, i)
                     g["n_bar"] = Array{Float64}(n_bar_by_init[i])
+                end
+                for (ref, pops) in pops_by_ref
+                    rg = create_group(g, String(ref))
+                    rg["pops"] = Array{Float64}(pops)
                 end
             end
         end
@@ -728,6 +865,9 @@ module MISTStorage
 
     """
         read_grid_summary(path) -> NamedTuple
+
+    `inits[i].pops` is a `Dict{String, Array{Float64,4}}` keyed by reference
+    name.
     """
     function read_grid_summary(path::AbstractString)
         h5open(path, "r") do f
@@ -737,8 +877,14 @@ module MISTStorage
                 startswith(name, "init_") || continue
                 idx = parse(Int, name[6:end])
                 g = f[name]
+                pops = Dict{String, Array{Float64,4}}()
+                for child in keys(g)
+                    child == "n_bar" && continue
+                    rg = g[child]
+                    pops[String(child)] = read(rg["pops"])
+                end
                 inits[idx] = (
-                    pops  = read(g["pops"]),
+                    pops  = pops,
                     n_bar = haskey(g, "n_bar") ? read(g["n_bar"]) : nothing,
                 )
             end

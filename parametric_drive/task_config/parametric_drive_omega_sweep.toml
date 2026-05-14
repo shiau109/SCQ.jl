@@ -1,0 +1,60 @@
+# Parametric Drive — omega_flux Sweep Task Configuration
+# Loader : SimulationConfig.load_parametric_config
+# Module : module/simulations/ParametricDrive.jl
+#
+# Sweeps omega_flux (modulation angular frequency) to map population transfer
+# efficiency across the parametric resonance condition omega_m ~ |omega_r - omega_q|.
+# Full time traces are saved to HDF5 at the path specified below.
+# All frequencies in angular GHz (rad/ns), times in ns.
+# ==========================================
+
+[metadata]
+experiment_name = "parametric_drive_omega_sweep"
+
+# ── Target components (must match device TOML keys) ──────────────────────────
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+
+# ── Hilbert-space truncation ──────────────────────────────────────────────────
+[simParams.qubit1]
+n_charge_cut = 20
+n_energy_cut = 6
+
+[simParams.res1]
+dim = 10
+
+# ── Base flux modulation (omega_flux is swept; other params fixed) ────────────
+[flux]
+DC_flux    = 0.0    # DC flux bias (Phi/Phi_0)
+A_flux     = 0.15    # AC flux amplitude (Phi/Phi_0)
+omega_flux = 1.95422771  # Placeholder — overridden by sweep at runtime (rad/ns)
+phi_flux   = 0.0
+d          = 0.0
+
+# ── Sweep over omega_flux ─────────────────────────────────────────────────────
+[sweep]
+param        = "omega_flux"     # which flux parameter to sweep
+start        = 1.953              # rad/ns
+stop         = 1.957              # rad/ns
+num_points   = 20
+
+# ── Decay rates ───────────────────────────────────────────────────────────────
+[decay]
+kappa_r = 0.0062831853
+gamma_q = 0.0001
+
+# ── Time grid ─────────────────────────────────────────────────────────────────
+[time]
+t_end = 4000.0      # ns
+dt    = 0.1         # ns
+
+# ── Simulation mode ───────────────────────────────────────────────────────────
+[simulation]
+mode = "array"      # "array" | "full" | "effective"
+
+# ── Output ───────────────────────────────────────────────────────────────────
+[output]
+save_dir = "../data/parametric_drive"
+filename = "omega_flux_sweep"   # .h5 extension added automatically

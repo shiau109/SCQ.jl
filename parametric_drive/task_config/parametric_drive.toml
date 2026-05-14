@@ -1,0 +1,60 @@
+# Parametric Drive Task Configuration
+# Loader : SimulationConfig.load_parametric_config
+# Module : module/simulations/ParametricDrive.jl
+#
+# Physics:
+#   The SQUID-loop transmon is flux-modulated so that
+#     Ej(t) = Ej_max * sqrt( cos(pi*Phi(t))^2 + d^2*sin(pi*Phi(t))^2 )
+#   where
+#     Phi(t) = DC_flux + A_flux * cos(omega_flux * t + phi_flux)
+#   This makes the qubit transition frequency wq(t) periodic, driving
+#   qubit-resonator energy exchange at the modulation frequency omega_flux.
+#
+# Three simulation modes (set in [simulation]):
+#   "array"     -- realistic flux modulation via precomputed wq(t) array
+#                  (captures the |cos| nonlinearity); uses run_simulation_with_array
+#   "full"      -- idealised cosine wq(t) = wq_avg + A_m*cos(omega_m*t)
+#                  uses run_full_simulation
+#   "effective" -- Bessel-function RWA approximation at n-th order resonance
+#                  uses run_effective_simulation
+# All frequencies in GHz, times in ns.
+# ==========================================
+
+[metadata]
+experiment_name = "parametric_drive"
+
+# ── Target components (must match device TOML keys) ──────────────────────────
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+
+# ── Hilbert-space truncation ──────────────────────────────────────────────────
+[simParams.qubit1]
+n_charge_cut = 20    # Charge basis: 2*n_charge_cut + 1 levels
+n_energy_cut = 6     # Truncate to lowest n_energy_cut eigenstates (nothing = keep all)
+
+[simParams.res1]
+dim = 10             # Fock-space truncation for the resonator
+
+# ── Flux modulation ───────────────────────────────────────────────────────────
+[flux]
+DC_flux    = 0.00    # DC flux bias (Phi/Phi_0); sets the operating point
+A_flux     = 0.1   # AC flux modulation amplitude (Phi/Phi_0)
+omega_flux = 4.2107708813    # Modulation (angular) frequency (GHz = 2*pi*GHz / 2*pi ns^-1)
+phi_flux   = 0.0    # Initial phase of the flux drive (rad)
+d          = 0.0    # SQUID junction asymmetry (0 = ideal symmetric SQUID)
+
+# ── Decay rates (optional) ───────────────────────────────────────────────────
+[decay]
+kappa_r = 0.0062831853     # Resonator photon decay rate (GHz)
+gamma_q = 0.000    # Qubit relaxation rate (GHz)
+
+# ── Time grid ─────────────────────────────────────────────────────────────────
+[time]
+t_end = 4000.0      # Total simulation time (ns)
+dt    = 0.05         # Time step (ns); should satisfy dt << 2*pi/omega_flux
+
+# ── Simulation mode ───────────────────────────────────────────────────────────
+[simulation]
+mode = "array"      # "array" | "full" | "effective"

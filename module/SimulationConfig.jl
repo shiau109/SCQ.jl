@@ -4,6 +4,7 @@ using TOML
 
 export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
 export load_qr_coupling_config
+export load_parametric_config
 export expand_sweep
 export print_device_config, list_configs
 
@@ -399,7 +400,7 @@ n_energy_cut = 12
 method          = "propagator"   # "propagator" | "Shirley"
 M_replicas      = 12             # Shirley only (optional)
 n_steps         = 1000           # propagator only (optional)
-reference       = "adiabatic"    # "adiabatic" | "bare"
+reference       = "adiabatic"    # "adiabatic" | "bare", or array e.g. ["adiabatic", "bare"]
 charge_amp_step = 0.0628         # GHz
 
 [pulse]                          # Optional; if absent → constant drive
@@ -429,6 +430,23 @@ overwrite_policy = "ask"         # "ask" | "skip" | "force"
   n_g = 0.25; transmission_amp = 0.03
 ```
 """
+function _parse_floquet_reference(raw)
+    refs = if raw isa AbstractString
+        String[String(raw)]
+    elseif raw isa AbstractVector
+        String[String(r) for r in raw]
+    else
+        error("load_mist_config: floquet.reference must be a string or array of strings; got $(typeof(raw))")
+    end
+    isempty(refs) && error("load_mist_config: floquet.reference must not be empty")
+    allowed = ("adiabatic", "bare")
+    for r in refs
+        r in allowed ||
+            error("load_mist_config: floquet.reference entries must be \"adiabatic\" or \"bare\"; got \"$r\"")
+    end
+    return unique(refs)
+end
+
 function load_mist_config(device_path::String, task_path::String)
     dev  = load_device_config(device_path)
     task = TOML.parsefile(task_path)
@@ -450,9 +468,7 @@ function load_mist_config(device_path::String, task_path::String)
     method     = String(f["method"])
     method in ("propagator", "Shirley") ||
         error("load_mist_config: floquet.method must be \"propagator\" or \"Shirley\"; got \"$method\"")
-    reference  = String(get(f, "reference", "adiabatic"))
-    reference in ("adiabatic", "bare") ||
-        error("load_mist_config: floquet.reference must be \"adiabatic\" or \"bare\"; got \"$reference\"")
+    reference  = _parse_floquet_reference(get(f, "reference", "adiabatic"))
     haskey(f, "charge_amp_step") ||
         error("load_mist_config: missing required floquet.charge_amp_step")
     floquet = (
@@ -692,6 +708,121 @@ function print_device_config(cfg)
     end
 
     println("═══════════════════════════════════════════════════")
+end
+
+"""
+    load_parametric_config(device_path, task_path) → NamedTuple
+
+Load a parametric-drive task. Returns:
+- `metadata`  : `[metadata]` block or `nothing`
+- `qubit`     : transmon component (with `[simParams.qubit]` overlay)
+- `resonator` : resonator component (with `[simParams.resonator]` overlay)
+- `coupling`  : transmon–resonator coupling interaction
+- `flux`      : `(Ej_max, DC_flux, A_flux, omega_flux, phi_flux, d)` —
+                all flux-drive parameters. `Ej_max` is taken from the device
+                qubit `physicsParams.Ej`. `d` defaults to 0 (ideal SQUID).
+- `decay`     : `(kappa_r, gamma_q)` — optional decay rates; both default to 0.
+- `time`      : `(t_end, dt)` — simulation time grid parameters.
+- `sim_mode`  : one of `"full"` | `"array"` | `"effective"`
+
+## Device TOML requirements
+The device must have a `[components.qubit1]` transmon entry with `Ec`, `Ej`
+(maximum Josephson energy at zero flux), and `ng`. A resonator, coupling
+interaction, and an optional waveguide entry follow the standard device format.
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "parametric_drive"
+
+[target]
+qubit_name    = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+
+[simParams.qubit1]
+n_charge_cut = 20
+n_energy_cut = 6
+
+[simParams.res1]
+dim = 10
+
+[flux]
+DC_flux   = 0.3    # DC flux bias (Phi/Phi_0)
+A_flux    = 0.05   # AC flux amplitude (Phi/Phi_0)
+omega_flux = 1.0   # Modulation frequency (GHz, angular)
+phi_flux   = 0.0   # Initial phase (rad)
+d          = 0.0   # SQUID junction asymmetry
+
+[decay]
+kappa_r = 0.001   # Resonator decay rate (GHz)
+gamma_q = 0.0001  # Qubit decay rate (GHz)
+
+[time]
+t_end = 1000.0    # Total simulation time (ns)
+dt    = 0.1       # Time step (ns)
+
+[simulation]
+mode = "array"    # "array" | "full" | "effective"
+```
+"""
+function load_parametric_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    target_sec = task["target"]
+    qname = target_sec["qubit_name"]
+    rname = target_sec["resonator_name"]
+    qubit     = _attach_sim_params(dev.components[Symbol(qname)], task, qname)
+    resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
+    coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
+
+    # Flux drive parameters — Ej_max comes from the device qubit physicsParams.Ej
+    fx = task["flux"]
+    flux = (
+        Ej_max     = Float64(qubit.physicsParams.Ej),
+        DC_flux    = Float64(fx["DC_flux"]),
+        A_flux     = Float64(fx["A_flux"]),
+        omega_flux = Float64(fx["omega_flux"]),
+        phi_flux   = Float64(get(fx, "phi_flux", 0.0)),
+        d          = Float64(get(fx, "d", 0.0)),
+    )
+
+    # Decay rates (optional block)
+    if haskey(task, "decay")
+        dc = task["decay"]
+        decay = (kappa_r = Float64(get(dc, "kappa_r", 0.0)),
+                 gamma_q = Float64(get(dc, "gamma_q", 0.0)))
+    else
+        decay = (kappa_r = 0.0, gamma_q = 0.0)
+    end
+
+    # Time grid
+    tm = task["time"]
+    time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
+
+    # Simulation mode
+    sim_mode = haskey(task, "simulation") ? task["simulation"]["mode"] : "array"
+
+    # Sweep (optional) — if present, defines a 1-D parameter sweep
+    sweep = if haskey(task, "sweep")
+        sw = task["sweep"]
+        (
+            param      = sw["param"],
+            start      = Float64(sw["start"]),
+            stop       = Float64(sw["stop"]),
+            num_points = Int(sw["num_points"]),
+        )
+    else
+        nothing
+    end
+
+    # Output (optional)
+    output = haskey(task, "output") ? _dict_to_namedtuple(task["output"]) : nothing
+
+    return (; metadata, qubit, resonator, coupling, flux, decay, time, sim_mode, sweep, output)
 end
 
 end # module SimulationConfig
