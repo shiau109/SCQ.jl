@@ -36,8 +36,8 @@ d          = 0.0
 # ── Sweep over omega_flux ─────────────────────────────────────────────────────
 [sweep]
 param        = "omega_flux"     # which flux parameter to sweep
-start        = 2.02              # rad/ns
-stop         = 2.03              # rad/ns
+start        = 2.024              # rad/ns
+stop         = 2.030              # rad/ns
 num_points   = 20
 
 # ── Decay rates ───────────────────────────────────────────────────────────────
@@ -56,5 +56,5 @@ mode = "array"      # "array" | "full" | "effective"
 
 # ── Output ───────────────────────────────────────────────────────────────────
 [output]
-save_dir = "../data/parametric_drive"
+save_dir = "D:/SynologyDrive/LiChiehHsiao/AS/SynologyDrive/simulation/EP"
 filename = "omega_flux_sweep"   # .h5 extension added automatically
