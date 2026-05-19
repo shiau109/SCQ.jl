@@ -714,16 +714,31 @@ end
     load_parametric_config(device_path, task_path) → NamedTuple
 
 Load a parametric-drive task. Returns:
-- `metadata`  : `[metadata]` block or `nothing`
-- `qubit`     : transmon component (with `[simParams.qubit]` overlay)
-- `resonator` : resonator component (with `[simParams.resonator]` overlay)
-- `coupling`  : transmon–resonator coupling interaction
-- `flux`      : `(Ej_max, DC_flux, A_flux, omega_flux, phi_flux, d)` —
-                all flux-drive parameters. `Ej_max` is taken from the device
-                qubit `physicsParams.Ej`. `d` defaults to 0 (ideal SQUID).
-- `decay`     : `(kappa_r, gamma_q)` — optional decay rates; both default to 0.
-- `time`      : `(t_end, dt)` — simulation time grid parameters.
-- `sim_mode`  : one of `"full"` | `"array"` | `"effective"`
+- `metadata`   : `[metadata]` block or `nothing`
+- `qubit`      : transmon component (with `[simParams.qubit]` overlay)
+- `resonator`  : resonator component (with `[simParams.resonator]` overlay)
+- `coupling`   : transmon–resonator coupling interaction
+- `flux`       : `(Ej_max, DC_flux, A_flux, omega_flux, phi_flux, d)` or `nothing`.
+                 Required for `"array"` mode. `Ej_max` is taken from the device
+                 qubit `physicsParams.Ej`. `d` defaults to 0 (ideal SQUID).
+- `modulation` : `(wq_avg, A_m, omega_m)` or `nothing` — direct frequency-domain
+                 modulation parameters (rad/ns). Used by `"full"` and `"effective"`
+                 modes when `[modulation]` is present; otherwise derived from
+                 `[flux]` via `generate_wq_t` + `analyze_modulation_spectrum`.
+- `decay`      : `(kappa_r, gamma_q)` — optional decay rates; both default to 0.
+- `time`       : `(t_end, dt)` — simulation time grid parameters.
+- `sim_mode`   : one of `"full"` | `"array"` | `"effective"`
+- `sweep`      : `(param, start, stop, num_points)` or `nothing`. `param` may be
+                 `"omega_flux"` (sweeps `[flux]`, all modes), `"omega_m"` or
+                 `"A_m"` (sweeps `[modulation]`, `"full"` mode only).
+
+## Parameter source by mode
+
+| Mode          | Required section | Derived params                        |
+|---------------|-----------------|---------------------------------------|
+| `"array"`     | `[flux]`        | `wq_t` array via `generate_wq_t`      |
+| `"full"`      | `[modulation]` OR `[flux]` | if `[modulation]` absent, derives `wq_avg`, `A_m`, `omega_m` via FFT |
+| `"effective"` | `[modulation]` OR `[flux]` | same as `"full"`                  |
 
 ## Device TOML requirements
 The device must have a `[components.qubit1]` transmon entry with `Ec`, `Ej`
@@ -736,7 +751,7 @@ interaction, and an optional waveguide entry follow the standard device format.
 experiment_name = "parametric_drive"
 
 [target]
-qubit_name    = "qubit1"
+qubit_name     = "qubit1"
 resonator_name = "res1"
 coupling_name  = "q1_r1_coupling"
 
@@ -747,16 +762,23 @@ n_energy_cut = 6
 [simParams.res1]
 dim = 10
 
+# --- Option A: flux domain (required for "array"; optional fallback for others) ---
 [flux]
-DC_flux   = 0.3    # DC flux bias (Phi/Phi_0)
-A_flux    = 0.05   # AC flux amplitude (Phi/Phi_0)
-omega_flux = 1.0   # Modulation frequency (GHz, angular)
-phi_flux   = 0.0   # Initial phase (rad)
-d          = 0.0   # SQUID junction asymmetry
+DC_flux    = 0.3    # DC flux bias (Phi/Phi_0)
+A_flux     = 0.05   # AC flux amplitude (Phi/Phi_0)
+omega_flux = 1.0    # Modulation angular frequency (rad/ns)
+phi_flux   = 0.0    # Initial phase (rad)
+d          = 0.0    # SQUID junction asymmetry
+
+# --- Option B: frequency domain (for "full"/"effective"; skips flux conversion) ---
+# [modulation]
+# wq_avg  = 3.14   # Average qubit angular frequency (rad/ns)
+# A_m     = 0.10   # Modulation amplitude (rad/ns)
+# omega_m = 1.00   # Modulation angular frequency (rad/ns)
 
 [decay]
-kappa_r = 0.001   # Resonator decay rate (GHz)
-gamma_q = 0.0001  # Qubit decay rate (GHz)
+kappa_r = 0.001   # Resonator decay rate (rad/ns)
+gamma_q = 0.0001  # Qubit decay rate (rad/ns)
 
 [time]
 t_end = 1000.0    # Total simulation time (ns)
@@ -764,6 +786,12 @@ dt    = 0.1       # Time step (ns)
 
 [simulation]
 mode = "array"    # "array" | "full" | "effective"
+
+# [sweep]
+# param      = "omega_flux"   # "omega_flux" | "omega_m" | "A_m"
+# start      = 0.9
+# stop       = 1.1
+# num_points = 20
 ```
 """
 function load_parametric_config(device_path::String, task_path::String)
@@ -779,16 +807,42 @@ function load_parametric_config(device_path::String, task_path::String)
     resonator = _attach_sim_params(dev.components[Symbol(rname)], task, rname)
     coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
 
-    # Flux drive parameters — Ej_max comes from the device qubit physicsParams.Ej
-    fx = task["flux"]
-    flux = (
-        Ej_max     = Float64(qubit.physicsParams.Ej),
-        DC_flux    = Float64(fx["DC_flux"]),
-        A_flux     = Float64(fx["A_flux"]),
-        omega_flux = Float64(fx["omega_flux"]),
-        phi_flux   = Float64(get(fx, "phi_flux", 0.0)),
-        d          = Float64(get(fx, "d", 0.0)),
-    )
+    # Flux drive parameters — optional for "full"/"effective" modes
+    flux = if haskey(task, "flux")
+        fx = task["flux"]
+        (
+            Ej_max     = Float64(qubit.physicsParams.Ej),
+            DC_flux    = Float64(fx["DC_flux"]),
+            A_flux     = Float64(fx["A_flux"]),
+            omega_flux = Float64(fx["omega_flux"]),
+            phi_flux   = Float64(get(fx, "phi_flux", 0.0)),
+            d          = Float64(get(fx, "d", 0.0)),
+        )
+    else
+        nothing
+    end
+
+    # Direct frequency-domain modulation — optional; used by "full"/"effective"
+    # when present, bypassing flux-to-frequency conversion
+    modulation = if haskey(task, "modulation")
+        md = task["modulation"]
+        (
+            wq_avg  = Float64(md["wq_avg"]),
+            A_m     = Float64(md["A_m"]),
+            omega_m = Float64(md["omega_m"]),
+        )
+    else
+        nothing
+    end
+
+    # Validate: "array" mode always needs [flux]; every mode needs at least one source
+    sim_mode_raw = haskey(task, "simulation") ? task["simulation"]["mode"] : "array"
+    if isnothing(flux) && isnothing(modulation)
+        error("Task config must have at least one of [flux] or [modulation].")
+    end
+    if sim_mode_raw == "array" && isnothing(flux)
+        error("Simulation mode \"array\" requires a [flux] section.")
+    end
 
     # Decay rates (optional block)
     if haskey(task, "decay")
@@ -803,8 +857,8 @@ function load_parametric_config(device_path::String, task_path::String)
     tm = task["time"]
     time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
 
-    # Simulation mode
-    sim_mode = haskey(task, "simulation") ? task["simulation"]["mode"] : "array"
+    # Simulation mode (validated above)
+    sim_mode = sim_mode_raw
 
     # Sweep (optional) — if present, defines a 1-D parameter sweep
     sweep = if haskey(task, "sweep")
@@ -822,7 +876,7 @@ function load_parametric_config(device_path::String, task_path::String)
     # Output (optional)
     output = haskey(task, "output") ? _dict_to_namedtuple(task["output"]) : nothing
 
-    return (; metadata, qubit, resonator, coupling, flux, decay, time, sim_mode, sweep, output)
+    return (; metadata, qubit, resonator, coupling, flux, modulation, decay, time, sim_mode, sweep, output)
 end
 
 end # module SimulationConfig
