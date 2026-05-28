@@ -860,6 +860,14 @@ function load_parametric_config(device_path::String, task_path::String)
     # Simulation mode (validated above)
     sim_mode = sim_mode_raw
 
+    # Dressed initial state option (optional, defaults to false)
+    use_dressed_initial_state = haskey(task, "simulation") ?
+        Bool(get(task["simulation"], "use_dressed_initial_state", false)) : false
+
+    # Dressed e_ops option (optional, defaults to false)
+    use_dressed_e_ops = haskey(task, "simulation") ?
+        Bool(get(task["simulation"], "use_dressed_e_ops", false)) : false
+
     # Sweep (optional) — if present, defines a 1-D parameter sweep
     sweep = if haskey(task, "sweep")
         sw = task["sweep"]
@@ -876,7 +884,7 @@ function load_parametric_config(device_path::String, task_path::String)
     # Output (optional)
     output = haskey(task, "output") ? _dict_to_namedtuple(task["output"]) : nothing
 
-    return (; metadata, qubit, resonator, coupling, flux, modulation, decay, time, sim_mode, sweep, output)
+    return (; metadata, qubit, resonator, coupling, flux, modulation, decay, time, sim_mode, use_dressed_initial_state, use_dressed_e_ops, sweep, output)
 end
 
 end # module SimulationConfig

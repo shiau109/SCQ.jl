@@ -68,6 +68,8 @@ dt    = 0.1         # ns
 # ── Simulation mode ───────────────────────────────────────────────────────────
 [simulation]
 mode = "array"      # "array" | "full" | "effective"
+use_dressed_initial_state = true   # true: start from dressed eigenstate of H0 with max overlap with |e,0>
+use_dressed_e_ops = true          # true: measure populations in dressed eigenstates of H0 (labeled by max overlap with bare states)
 
 # ── Output ───────────────────────────────────────────────────────────────────
 [output]

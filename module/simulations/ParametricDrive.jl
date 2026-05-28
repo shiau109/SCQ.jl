@@ -34,6 +34,23 @@ module ParametricDrive
         return [P_e0, P_g0, P_e1, P_g1]
     end
 
+    # Build projectors onto the dressed eigenstates of H, labeled by maximum overlap
+    # with the bare states [|e,0>, |g,0>, |e,1>, |g,1>] (same order as build_projectors).
+    function build_dressed_projectors(H, Nq, Nr)
+        bare_states = [
+            tensor(basis(Nq, 1), basis(Nr, 0)),  # |e,0>
+            tensor(basis(Nq, 0), basis(Nr, 0)),  # |g,0>
+            tensor(basis(Nq, 1), basis(Nr, 1)),  # |e,1>
+            tensor(basis(Nq, 0), basis(Nr, 1)),  # |g,1>
+        ]
+        _, dressed_states = eigenstates(H)
+        return map(bare_states) do b
+            overlaps = [abs2(dot(b, v)) for v in dressed_states]
+            v = dressed_states[argmax(overlaps)]
+            v * v'
+        end
+    end
+
     # Coefficient function: f(t, p)
     function mod_coeff(p ,t)
         return p.A_m * cos(p.ω_m * t)
@@ -118,18 +135,27 @@ module ParametricDrive
     end
 
     # --- Effective Simulation ---
-    function run_effective_simulation(tlist; ω_q_avg, ω_r, g, κ, A_m, Nq=2, Nr=2, order=1, progress_bar=false)
+    function run_effective_simulation(tlist; ω_q_avg, ω_r, g, κ, A_m, Nq=2, Nr=2, order=1,
+                                        use_dressed_initial_state=false, use_dressed_e_ops=false, progress_bar=false)
         a, sm, sp, num_q, num_r = build_operators(Nq, Nr)
-        psi0 = tensor(basis(Nq, 1), basis(Nr, 0))
-        
+
         Δ = ω_r - ω_q_avg
-        ω_m = Δ /order
+        ω_m = Δ / order
         z = A_m / ω_m
         g_eff = g * besselj(order, z)
         H_eff = g_eff * (a' * sm + a * sp)
+
+        psi0_bare = tensor(basis(Nq, 1), basis(Nr, 0))
+        if use_dressed_initial_state
+            _, dressed_states = eigenstates(H_eff)
+            overlaps = [abs2(dot(psi0_bare, v)) for v in dressed_states]
+            psi0 = dressed_states[argmax(overlaps)]
+        else
+            psi0 = psi0_bare
+        end
         
         c_ops = [sqrt(κ) * a]
-        e_ops = build_projectors(Nq, Nr)
+        e_ops = use_dressed_e_ops ? build_dressed_projectors(H_eff, Nq, Nr) : build_projectors(Nq, Nr)
         
         return mesolve(H_eff, psi0, tlist, c_ops; e_ops=e_ops, abstol=1e-8, reltol=1e-6, progress_bar=progress_bar)
     end
@@ -142,12 +168,24 @@ module ParametricDrive
         data::Vector{Float64}
     end
 
-    function run_simulation_with_array(tlist, wq_t; ω_r, g, κ_r, γ_q, Nq=2, Nr=2, progress_bar=false)
+    function run_simulation_with_array(tlist, wq_t; ω_r, g, κ_r, γ_q, Nq=2, Nr=2,
+                                        use_dressed_initial_state=false, use_dressed_e_ops=false, progress_bar=false)
         # 1. Build Operators
         a, sm, sp, num_q, num_r = build_operators(Nq, Nr)
         
-        # 2. Initial State |e,0>
-        psi0 = tensor(basis(Nq, 1), basis(Nr, 0))
+        # 2. Initial State
+        # Bare: |e,0> (product state of excited qubit and resonator vacuum)
+        # Dressed: eigenstate of H0 = ω_r*num_r + g*(a'*sm + a*sp) with maximum
+        #          overlap with the bare |e,0>
+        psi0_bare = tensor(basis(Nq, 1), basis(Nr, 0))
+        if use_dressed_initial_state
+            H0_static = ω_r * num_r + g * (a' * sm + a * sp)
+            _, dressed_states = eigenstates(H0_static)
+            overlaps = [abs2(dot(psi0_bare, v)) for v in dressed_states]
+            psi0 = dressed_states[argmax(overlaps)]
+        else
+            psi0 = psi0_bare
+        end
         
         # 3. Hamiltonian Construction
         # STATIC PART: Only Resonator and Coupling
@@ -163,7 +201,7 @@ module ParametricDrive
         
         # 4. Collapse & Expectation Operators
         c_ops = [sqrt(γ_q) * sm, sqrt(κ_r) * a]
-        e_ops = build_projectors(Nq, Nr)
+        e_ops = use_dressed_e_ops ? build_dressed_projectors(H0, Nq, Nr) : build_projectors(Nq, Nr)
         
         # 5. Pack Data for Interpolation
         t0 = tlist[1]
@@ -177,16 +215,25 @@ module ParametricDrive
                     abstol=1e-8, reltol=1e-6, progress_bar=progress_bar)
     end
 
-    function run_sine_approx_simulation(tlist; ω_q_avg, ω_r, g, κ, A_m, ω_m, Nq=2, Nr=2, progress_bar=false)
+    function run_sine_approx_simulation(tlist; ω_q_avg, ω_r, g, κ, A_m, ω_m, Nq=2, Nr=2,
+                                          use_dressed_initial_state=false, use_dressed_e_ops=false, progress_bar=false)
         a, sm, sp, num_q, num_r = build_operators(Nq, Nr)
-        psi0 = tensor(basis(Nq, 1), basis(Nr, 0))
-        
+
         H0 = ω_q_avg * num_q + ω_r * num_r + g * (a' * sm + a * sp)
         H1 = num_q
         H_t = (H0, (H1, mod_coeff))
+
+        psi0_bare = tensor(basis(Nq, 1), basis(Nr, 0))
+        if use_dressed_initial_state
+            _, dressed_states = eigenstates(H0)
+            overlaps = [abs2(dot(psi0_bare, v)) for v in dressed_states]
+            psi0 = dressed_states[argmax(overlaps)]
+        else
+            psi0 = psi0_bare
+        end
         
         c_ops = [sqrt(κ) * a]
-        e_ops = build_projectors(Nq, Nr)
+        e_ops = use_dressed_e_ops ? build_dressed_projectors(H0, Nq, Nr) : build_projectors(Nq, Nr)
         params = (A_m=A_m, ω_m=ω_m)
         
         return mesolve(H_t, psi0, tlist, c_ops; e_ops=e_ops, params=params, abstol=1e-8, reltol=1e-6, progress_bar=progress_bar)
