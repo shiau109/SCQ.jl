@@ -30,7 +30,7 @@ A MIST task is described by **two TOML files**:
 
 1. **Device** (`devices_config/<dev>.toml`) — physical model: components,
    couplings, drives, waveguides.
-2. **Task** (`MIST/task_config/<task>.toml`) — simulation method:
+2. **Task** (`MIST/task_config_example/<task>.toml`) — simulation method:
    truncations, Floquet block, pulse, time grid, sweep.
 
 Combined via `SimulationConfig.load_mist_config(device_path, task_path)`,
@@ -49,7 +49,7 @@ cfg.time              # stop_time, period_multiplier
 cfg.sweep             # mode, overwrite_policy, grid?, list?
 ```
 
-A canonical example with every section: `MIST/task_config/paper_q1_v2_example.toml`.
+A canonical example with every section: `MIST/task_config_example/paper_q1_v2_example.toml`.
 
 ### Sweep modes
 
@@ -177,13 +177,17 @@ When extending the pipeline, ask:
 
 ## 8. Module map
 
+The repo root is the `SCQ` Julia package; notebooks load everything with
+`using SCQ` (which `@reexport`s the submodules below). Sources live under `src/`.
+
 | File | Role |
 |---|---|
-| `module/SimulationConfig.jl` | TOML parsing only (no physics deps) |
-| `module/components/bare/*.jl` | Atomic parameter structs |
-| `module/components/composite/*.jl` | Composite components (TransmonResonator, ResonatorWaveguide) |
-| `module/simulations/Floquet.jl` | Propagator / Shirley unified Floquet API |
-| `module/simulations/QR_coupling/Semiclassical.jl` | Lab-frame & RWA sesolve, dressed-state analysis |
-| `module/simulations/QR_coupling/MISTStorage.jl` | Paths, hashing, HDF5 I/O, overwrite preflight |
-| `module/simulations/QR_coupling/MISTOrchestrator.jl` | `compute_floquet_basis`, `run_projection_sweep`, `run_mist_task` |
+| `src/SCQ.jl` | Package entry: includes + `@reexport`s all submodules (single `using SCQ`) |
+| `src/SimulationConfig.jl` | TOML parsing only (no physics deps) |
+| `src/components/bare/*.jl` | Atomic parameter structs |
+| `src/components/composite/*.jl` | Composite components (TransmonResonator, ResonatorWaveguide) |
+| `src/simulations/Floquet.jl` | Propagator / Shirley unified Floquet API |
+| `src/simulations/QR_coupling/Semiclassical.jl` | Lab-frame & RWA sesolve, dressed-state analysis |
+| `src/simulations/QR_coupling/MISTStorage.jl` | Paths, hashing, HDF5 I/O, overwrite preflight |
+| `src/simulations/QR_coupling/MISTOrchestrator.jl` | `compute_floquet_basis`, `run_projection_sweep`, `run_mist_task` |
 | `MIST/run_mist.ipynb` | User entry point |

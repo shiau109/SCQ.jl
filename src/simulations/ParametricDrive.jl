@@ -4,8 +4,7 @@ module ParametricDrive
     using SpecialFunctions
     using FFTW
 
-    include("../components/bare/Transmon.jl")
-    using .Transmon: transmon_approx, Ej_eff
+    using ..Transmon: transmon_approx, Ej_eff
 
     export generate_wq_t, analyze_modulation_spectrum
     export run_effective_simulation, run_sine_approx_simulation, run_simulation_with_array

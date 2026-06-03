@@ -1,6 +1,6 @@
 # Parametric Drive — omega_flux Sweep Task Configuration
 # Loader : SimulationConfig.load_parametric_config
-# Module : module/simulations/ParametricDrive.jl
+# Module : src/simulations/ParametricDrive.jl (SCQ.ParametricDrive)
 #
 # Sweeps omega_flux (modulation angular frequency) to map population transfer
 # efficiency across the parametric resonance condition omega_m ~ |omega_r - omega_q|.

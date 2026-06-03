@@ -95,16 +95,15 @@ NamedTuple per component.
 ## Usage Pattern
 
 ```julia
-include("module/components/bare/Transmon.jl")
-include("module/components/bare/Resonator.jl")
-include("module/components/composite/TransmonResonator.jl")
-include("module/components/bare/Driving.jl")
-include("module/SimulationConfig.jl")
-using .Transmon, .Resonator, .TransmonResonator, .Driving, .SimulationConfig
+# Repo root is the `SCQ` package; load everything with a single `using SCQ`.
+import Pkg
+ROOT = dirname(Base.current_project(@__DIR__))
+Pkg.activate(ROOT)
+using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving, SimulationConfig, ...
 
 cfg = load_mist_config(
-    "devices_config/paper_q1.toml",
-    "MIST/task_config/paper_q1_v2_example.toml",
+    joinpath(ROOT, "devices_config", "paper_q1.toml"),
+    joinpath(ROOT, "MIST", "task_config_example", "paper_q1_v2_example.toml"),
 )
 
 t_params = TransmonPhyParams(;          cfg.qubit.physicsParams...)
