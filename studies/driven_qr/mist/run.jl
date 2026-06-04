@@ -1,0 +1,45 @@
+#!/usr/bin/env julia
+# MIST study -- compute entry (case-directory model). See ../../../CONVENTIONS.md.
+#
+# Usage:
+#   julia studies/driven_qr/mist/run.jl [<case-dir>]
+#
+# <case-dir> is a directory containing fixed-name `device_config.toml` and
+# `task_config.toml`; results are written to `<case-dir>/output/`. With no
+# argument it runs the bundled `example/` case directory (environment check).
+#
+# Compute only: this writes raw results (HDF5). Use export.jl to make figures.
+
+import Pkg
+Pkg.activate(dirname(Base.current_project(@__DIR__)))   # repo root (holds Project.toml)
+using SCQ                                                # package primitives
+
+# The MIST workflow lives in this study folder, not in the package (CONVENTIONS.md).
+include(joinpath(@__DIR__, "workflow.jl"))
+using .MISTOrchestrator
+
+# --- resolve the case directory ------------------------------------------------
+case = isempty(ARGS) ? joinpath(@__DIR__, "example") : abspath(ARGS[1])
+isdir(case) || error("case directory not found: $case")
+device_path = joinpath(case, "device_config.toml")
+task_path   = joinpath(case, "task_config.toml")
+(isfile(device_path) && isfile(task_path)) || error(
+    "case dir must contain device_config.toml and task_config.toml: $case")
+
+# --- load config and map onto the storage layout under <case>/output/ ----------
+cfg = load_mist_config(device_path, task_path)
+data_root   = joinpath(case, "output")
+device_name = "device"
+task_name   = cfg.metadata === nothing ? "mist" :
+              String(get(cfg.metadata, :experiment_name, "mist"))
+
+println("MIST run")
+println("  case       = ", case)
+println("  experiment = ", task_name)
+println("  sweep      = ", cfg.sweep.mode, " | floquet = ", cfg.floquet.method,
+        " | pulse = ", cfg.pulse === nothing ? "(constant drive)" : cfg.pulse.pulse_shape)
+
+result = run_mist_task(cfg; data_root = data_root, device_name = device_name,
+                       task_name = task_name, verbose = true)
+
+println("\n[done] outputs under: ", result.paths.task_root)

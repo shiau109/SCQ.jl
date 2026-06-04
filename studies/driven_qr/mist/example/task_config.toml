@@ -1,0 +1,40 @@
+# MIST env-check task: deliberately tiny so `julia run.jl` finishes quickly and
+# verifies the toolchain end to end. NOT physically converged -- it is a smoke
+# test, not a production run. Loader: SimulationConfig.load_mist_config.
+
+[metadata]
+experiment_name = "env_check"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+drive_name     = "res1_microwave"
+
+# Small Hilbert-space truncations for speed (not converged).
+[simParams.qubit1]
+n_charge_cut = 15
+n_energy_cut = 5
+
+# Floquet basis (Stage A).
+[floquet]
+method          = "propagator"
+n_steps         = 100
+reference       = "adiabatic"
+charge_amp_step = 0.25   # coarse grid -> few Floquet points (fast smoke test)
+
+# No [pulse] block -> constant cavity drive (fastest path for the env check).
+
+# sesolve time grid (Stage C) -- short.
+[time]
+stop_time         = 200
+period_multiplier = 10
+
+# Single list point.
+[sweep]
+mode             = "list"
+overwrite_policy = "force"   # always rewrite so the env check is idempotent
+
+  [[sweep.list]]
+  n_g              = 0.0
+  transmission_amp = 0.02

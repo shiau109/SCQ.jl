@@ -30,8 +30,8 @@ A MIST task is described by **two TOML files**:
 
 1. **Device** (`devices_config/<dev>.toml`) — physical model: components,
    couplings, drives, waveguides.
-2. **Task** (`MIST/task_config_example/<task>.toml`) — simulation method:
-   truncations, Floquet block, pulse, time grid, sweep.
+2. **Task** (`task_config_example/<task>.toml`, or a case dir's `task_config.toml`)
+   — simulation method: truncations, Floquet block, pulse, time grid, sweep.
 
 Combined via `SimulationConfig.load_mist_config(device_path, task_path)`,
 which returns a NamedTuple `cfg` with these fields:
@@ -49,7 +49,7 @@ cfg.time              # stop_time, period_multiplier
 cfg.sweep             # mode, overwrite_policy, grid?, list?
 ```
 
-A canonical example with every section: `MIST/task_config_example/paper_q1_v2_example.toml`.
+A canonical example with every section: `task_config_example/paper_q1_v2_example.toml`.
 
 ### Sweep modes
 
@@ -141,19 +141,25 @@ listing is self-documenting. See `MISTStorage.point_paths`.
 
 ---
 
-## 6. Notebook entry point
+## 6. Entry points
 
-`MIST/run_mist.ipynb` is the user-facing driver:
+This study has two equivalent entries (see `README.md`):
 
-1. Load device + task config.
-2. Call `run_mist_task(cfg; data_root, device_name, task_name, verbose=true)`.
-3. Inspect via `read_grid_summary`, `point_paths`, `read_populations`,
-   `read_evolution`. Plots are written into the per-point `plots/`
-   folder so they live next to the data they describe.
+- **Scripts (case-directory model):** `run.jl <case-dir>` computes,
+  `export.jl <case-dir>` plots. The case dir holds `device_config.toml` +
+  `task_config.toml`; results go to `<case-dir>/output/`. With no argument they
+  use the bundled `example/` (environment check).
+- **Notebooks (interactive):** `run_mist.ipynb` (compute) and `plot_mist.ipynb`
+  (export). They `include("workflow.jl")` and drive the same functions.
 
-For a **new experiment**, copy an existing task TOML (e.g.
-`paper_q1_v2_example.toml`), edit the relevant sections, and point the
-notebook at the new file.
+Either way the flow is: load device + task config -> `run_mist_task(cfg;
+data_root, device_name, task_name)` -> inspect via `read_grid_summary`,
+`point_paths`, `read_populations`, `read_evolution`. Plots live in the per-point
+`plots/` folder next to the data.
+
+For a **new experiment**, copy `example/` to a new case directory (kept outside
+the repo), edit its `task_config.toml`/`device_config.toml`, and point the entry
+at it.
 
 ---
 
@@ -189,5 +195,6 @@ The repo root is the `SCQ` Julia package; notebooks load everything with
 | `src/simulations/Floquet.jl` | Propagator / Shirley unified Floquet API |
 | `src/simulations/QR_coupling/Semiclassical.jl` | Lab-frame & RWA sesolve, dressed-state analysis |
 | `src/simulations/QR_coupling/MISTStorage.jl` | Paths, hashing, HDF5 I/O, overwrite preflight |
-| `src/simulations/QR_coupling/MISTOrchestrator.jl` | `compute_floquet_basis`, `run_projection_sweep`, `run_mist_task` |
-| `MIST/run_mist.ipynb` | User entry point |
+| `studies/driven_qr/mist/workflow.jl` | **Study workflow** (not in package): `compute_floquet_basis`, `run_projection_sweep`, `run_mist_task` |
+| `studies/driven_qr/mist/run.jl` / `export.jl` | Script entries (compute / export) |
+| `studies/driven_qr/mist/run_mist.ipynb` / `plot_mist.ipynb` | Interactive entries |

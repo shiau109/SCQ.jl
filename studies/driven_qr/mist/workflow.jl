@@ -1,12 +1,16 @@
 module MISTOrchestrator
 
+    # MIST study workflow. Per CONVENTIONS.md this "powerful" pipeline lives in
+    # the study folder and is built on SCQ package primitives (components,
+    # solvers, storage, config). It is `include`d locally by the study entry
+    # (run.jl / run_mist.ipynb). Promote into src/ only once mature and reused
+    # by a second study.
     using QuantumToolbox, LinearAlgebra
-    using ..Transmon, ..Resonator, ..TransmonResonator, ..Driving, ..ResonatorWaveguide
-    using ..MISTStorage
-    using ..SimulationConfig: expand_sweep
-    using ..MISTSemiclassical: lab_frame_simulation, analyze_floquet_evolution
-    using ..Floquet: propagator_bare_mapping, propagator_track_spectrum,
-                     propagator_track_spectrum_bare, floquet_propagator
+    using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving,
+                # ResonatorWaveguide, MISTStorage, MISTSemiclassical, Floquet,
+                # SimulationConfig: expand_sweep, lab_frame_simulation,
+                # analyze_floquet_evolution, propagator_bare_mapping,
+                # propagator_track_spectrum[_bare], floquet_propagator, task_paths, ...
 
     export build_physics, max_drive_amp_for_sweep, charge_amp_grid_for_sweep
     export charge_amp_grid_for_point
@@ -79,8 +83,7 @@ module MISTOrchestrator
             return max(maximum(abs, L_g.a), maximum(abs, L_e.a))
         else
             # Closed-form steady state under the ramp-up convention; sampled at
-            # t = 10/kappa_c, well into steady state. Matches the heuristic in
-            # MIST/sesolve.ipynb.
+            # t = 10/kappa_c, well into steady state.
             t_ss = 10.0 / phys.waveguide.kappa_c
             return abs(coherent_resonator_field(phys.resonator, phys.waveguide,
                                                 drive_pt, t_ss))
@@ -682,7 +685,7 @@ module MISTOrchestrator
     Hamiltonian, stored under `init_00` / `init_01`.
 
     In the pulse branch the |g>/|e> trajectories use a resonator detuned by
-    `0` / `-2*X_eff` (matching `MIST/sesolve.ipynb`); in the constant branch
+    `0` / `-2*X_eff` (dispersive readout convention); in the constant branch
     a single `coherent_resonator_field` is used for both inits.
 
     Returns:
@@ -701,7 +704,7 @@ module MISTOrchestrator
         point_data = floquet_basis.point_data
         mode = floquet_basis.mode
 
-        # Time grid (matches MIST/sesolve.ipynb).
+        # Time grid.
         use_pulse = phys.has_pulse
         stop_time = use_pulse ? phys.pulse.time : cfg.time.stop_time
         T_period  = 2π / phys.drive.omega_d

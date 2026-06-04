@@ -32,7 +32,10 @@ include("simulations/Floquet.jl");                  @reexport using .Floquet
 include("simulations/ParametricDrive.jl");          @reexport using .ParametricDrive
 include("simulations/QR_coupling/Semiclassical.jl"); @reexport using .MISTSemiclassical
 include("simulations/QR_coupling/MISTStorage.jl");   @reexport using .MISTStorage
-# MISTOrchestrator depends on nearly every module above (via ..Sibling); load last.
-include("simulations/QR_coupling/MISTOrchestrator.jl"); @reexport using .MISTOrchestrator
+
+# NOTE: the MIST orchestration workflow (run_mist_task etc.) lives in the study
+# folder (studies/driven_qr/mist/workflow.jl), not here. Per CONVENTIONS.md,
+# study workflows are promoted into src/ only once mature and reused by 2+
+# studies. The package provides the primitives it is built on (above).
 
 end # module SCQ

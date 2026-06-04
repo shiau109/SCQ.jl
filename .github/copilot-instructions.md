@@ -40,6 +40,7 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 ├── .github/
 │   └── copilot-instructions.md  ← This file
 ├── CLAUDE.md                    ← Claude Code entry point (imports this file)
+├── CONVENTIONS.md               ← How code & studies are organized (studies/ layer)
 │
 ├── src/                             ← The SCQ package source (was `module/`)
 │   ├── SCQ.jl                       ← Package entry: includes + @reexports every submodule below
@@ -68,27 +69,21 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   ├── flux_transmon.toml
 │   └── README.md
 │
-├── single_transmon/             ← Single-transmon notebooks & tasks
-│   ├── task_config/
-│   │   ├── APS_single_transmon.toml       ← eigenstate task (active_component)
-│   │   └── qubit_resonator_coupling.toml  ← undriven QR coupling task
-│   └── *.ipynb                  ← transmon.ipynb, qubit_resonator_coupling.ipynb, …
+├── studies/                     ← Topical simulation studies (see CONVENTIONS.md)
+│   └── driven_qr/               ← category: needs qubit+resonator+coupling+drive params
+│       └── mist/                ← MIST study (migrated first; reference impl)
+│           ├── run.jl           ← compute entry (case-dir -> output/)
+│           ├── export.jl        ← export entry (output/ -> figures); SCQ primitives only
+│           ├── workflow.jl      ← the MIST workflow (module MISTOrchestrator), on `using SCQ`
+│           ├── run_mist.ipynb   ← interactive compute entry
+│           ├── plot_mist.ipynb  ← interactive export entry
+│           ├── WORKFLOW.md      ← detailed MIST pipeline notes
+│           └── example/         ← bundled sample case dir (env-check): device_config.toml + task_config.toml
 │
-├── MIST/                        ← MIST-specific notebooks & tasks
-│   ├── task_config_example/     ← Example MIST task TOMLs (square/two_step/three_step/v2)
-│   ├── run_mist.ipynb           ← User entry point: run_mist_task(cfg; …)
-│   ├── plot_mist.ipynb          ← Plotting from stored MIST results
-│   └── WORKFLOW.md              ← Authoritative MIST pipeline doc (read for MIST work)
-│
-├── resonator_driving_pulse_shaping/  ← Resonator pulse-shaping notebooks & tasks
-│   ├── task_config/
-│   │   └── readout_pulse_shaping.toml
-│   └── readout_pulse_shaping.ipynb
-│
-├── parametric_drive/            ← Parametric / flux-modulation notebooks & tasks
-│   ├── task_config/
-│   │   └── parametric_drive_omega_sweep.toml
-│   └── parametric_drive.ipynb
+│   # Not yet migrated into studies/ (still top-level; same package usage):
+├── single_transmon/             ← Single-transmon notebooks & tasks (task_config/*.toml)
+├── resonator_driving_pulse_shaping/  ← Resonator pulse-shaping notebook & task
+├── parametric_drive/            ← Parametric / flux-modulation notebook & task
 │
 ├── data/                        ← Precomputed sweep results (.h5)
 └── tmp/                         ← Temporary/scratch files (IGNORE)
@@ -99,6 +94,10 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 ---
 
 ## 4. Key Design Conventions
+
+> See **`CONVENTIONS.md`** (repo root) for the governing rules on the `studies/`
+> layer: the `src/` (library) vs `studies/` (workflow) split, what a "study" is,
+> the case-directory run model, and config/output conventions.
 
 ### 4.1 Units
 - **Config files (TOML):** all frequencies in **GHz**, times in **ns**.
@@ -200,8 +199,9 @@ file provided, for backward compatibility).
 
 **MIST tasks** use a unified config (`load_mist_config`) covering the two-phase
 pipeline — Floquet basis (`[floquet]`) + projection sweep (`[pulse]`, `[time]`,
-`[sweep]`). See `MIST/WORKFLOW.md` for the authoritative description. Canonical
-example: `MIST/task_config_example/paper_q1_v2_example.toml`.
+`[sweep]`). See `studies/driven_qr/mist/WORKFLOW.md` for the authoritative
+description. Canonical example:
+`studies/driven_qr/mist/task_config_example/paper_q1_v2_example.toml`.
 ```toml
 [metadata]
 experiment_name = "paper_q1_three_step_v2_example"
@@ -311,7 +311,7 @@ t_sim    = TransmonSimParams(; cfg.component.simParams...)
 
 ```julia
 cfg = load_mist_config(joinpath(ROOT, "devices_config", "paper_q1.toml"),
-                       joinpath(ROOT, "MIST", "task_config_example", "paper_q1_v2_example.toml"))
+                       joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"))
 t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
 res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
@@ -436,7 +436,7 @@ See **§4.5** for the Device + Task config format and examples.
   using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving, MISTSemiclassical,
               #            MISTStorage, MISTOrchestrator, Floquet, SimulationConfig
   cfg = load_mist_config(joinpath(ROOT, "devices_config", "paper_q1.toml"),
-                         joinpath(ROOT, "MIST", "task_config_example", "paper_q1_v2_example.toml"))
+                         joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"))
   print_device_config(load_device_config(joinpath(ROOT, "devices_config", "paper_q1.toml")))
   t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
   res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
@@ -445,8 +445,10 @@ See **§4.5** for the Device + Task config format and examples.
   cfg.floquet.method        # "propagator" or "Shirley"
   cfg.floquet.charge_amp_step
   cfg.sweep.mode            # "grid" or "list"
-  # run the whole pipeline:
-  # run_mist_task(cfg; data_root, device_name, task_name, verbose=true)
+  # The MIST WORKFLOW (run_mist_task etc.) is NOT in the package; it lives in the
+  # study folder. Load it locally, then run:
+  #   include("studies/driven_qr/mist/workflow.jl"); using .MISTOrchestrator
+  #   run_mist_task(cfg; data_root, device_name, task_name, verbose=true)
   ```
 - **Readout pulse-shaping usage:**
   ```julia
@@ -468,8 +470,10 @@ See **§4.5** for the Device + Task config format and examples.
   `write_meta`, `overwrite_preflight!`, `inspect_artifact`.
 - The `params_hash` lives as an HDF5 attribute (not in the filename) so filenames stay stable.
 
-### `QR_coupling/MISTOrchestrator.jl` (module `MISTOrchestrator`)
-- Drives the two-phase MIST pipeline (see `MIST/WORKFLOW.md` for the full spec).
+### `studies/driven_qr/mist/workflow.jl` (module `MISTOrchestrator`) — STUDY WORKFLOW, not in the package
+- Lives in the MIST study folder, not `src/` (CONVENTIONS.md promotion rule). Built on `using SCQ`;
+  loaded by the study entry via `include("workflow.jl"); using .MISTOrchestrator`.
+- Drives the two-phase MIST pipeline (see `studies/driven_qr/mist/WORKFLOW.md` for the full spec).
 - **Phases:** `compute_floquet_basis(cfg; …)` (Stage A: per-`n_g` Floquet
   eigenvalues + tracked modes → `floquet.h5`) and `run_projection_sweep(cfg; …)`
   (Stage B: per-point `evolution.h5`, `populations.h5`, grid `summary.h5`).

@@ -17,6 +17,9 @@
 # Julia environment manifest (resolved per-machine; Project.toml is tracked)
 Manifest.toml
 
+# Generated study outputs (case-directory output/ subdirs, incl. bundled examples)
+studies/**/output/
+
 # Ignore VS Code settings (optional)
 .vscode/
 
