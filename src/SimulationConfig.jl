@@ -192,7 +192,8 @@ active_component = "qubit1"
 
 ## Example
 ```julia
-cfg = load_eigenstate_config("devices_config/new_device.toml", "single_transmon/task_config/eigenstate.toml")
+cfg = load_eigenstate_config("studies/isolated_q/transmon/example/device_config.toml",
+                             "studies/isolated_q/transmon/example/task_config.toml")
 t_params = TransmonPhyParams(; cfg.component.physicsParams...)
 t_sim    = TransmonSimParams(; cfg.component.simParams...)
 ```
@@ -244,8 +245,8 @@ dim = 20
 
 ## Example
 ```julia
-cfg = load_qr_coupling_config("devices_config/paper_q1.toml",
-                              "single_transmon/task_config/qubit_resonator_coupling.toml")
+cfg = load_qr_coupling_config("studies/coupled_qr/qr_coupling/example/device_config.toml",
+                              "studies/coupled_qr/qr_coupling/example/task_config.toml")
 t_params = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim    = TransmonSimParams(; cfg.qubit.simParams...)
 res      = ResonatorPhyParams(; cfg.resonator.physicsParams...)

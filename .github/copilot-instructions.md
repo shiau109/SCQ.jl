@@ -70,24 +70,30 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   └── README.md
 │
 ├── studies/                     ← Topical simulation studies (see CONVENTIONS.md)
-│   └── driven_qr/               ← category: needs qubit+resonator+coupling+drive params
-│       └── mist/                ← MIST study (migrated first; reference impl)
-│           ├── run.jl           ← compute entry (case-dir -> output/)
-│           ├── export.jl        ← export entry (output/ -> figures); SCQ primitives only
-│           ├── workflow.jl      ← the MIST workflow (module MISTOrchestrator), on `using SCQ`
-│           ├── run_mist.ipynb   ← interactive compute entry
-│           ├── plot_mist.ipynb  ← interactive export entry
-│           ├── WORKFLOW.md      ← detailed MIST pipeline notes
-│           └── example/         ← bundled sample case dir (env-check): device_config.toml + task_config.toml
-│
-│   # Not yet migrated into studies/ (still top-level; same package usage):
-├── single_transmon/             ← Single-transmon notebooks & tasks (task_config/*.toml)
-├── resonator_driving_pulse_shaping/  ← Resonator pulse-shaping notebook & task
-├── parametric_drive/            ← Parametric / flux-modulation notebook & task
+│   │                              category = same required device-parameter set;
+│   │                              each study = run.jl + workflow.jl + export.jl
+│   │                              + example/ (case dir) + a notebook entry.
+│   ├── isolated_q/              ← qubit-only params
+│   │   ├── transmon/           ← charge-basis vs Duffing spectrum
+│   │   ├── ng_sweep/           ← charge dispersion vs n_g
+│   │   ├── jc_ratio/           ← frequency/anharmonicity vs Ej/Ec
+│   │   └── get_ej_ec/          ← device-DESIGN: fit Ej,Ec (no input device cfg; emits one)
+│   ├── coupled_qr/             ← qubit+resonator+coupling (undriven)
+│   │   └── qr_coupling/        ← static dispersive spectrum, dressed-state labeling
+│   ├── driven_q/               ← flux-driven qubit + resonator
+│   │   └── parametric_drive/   ← parametric (flux-modulation) sim + sweep
+│   ├── driven_r/               ← driven resonator (readout)
+│   │   └── readout_pulse_shaping/ ← shaped intracavity field (Square/TwoStep/ThreeStep)
+│   └── driven_qr/              ← qubit+resonator+coupling+drive+waveguide
+│       └── mist/               ← MIST pipeline (reference study; has WORKFLOW.md)
 │
 ├── data/                        ← Precomputed sweep results (.h5)
 └── tmp/                         ← Temporary/scratch files (IGNORE)
 ```
+Each study folder: `run.jl` (case-dir compute -> `output/`), `export.jl`
+(figures from `output/`), `workflow.jl` (compute module on `using SCQ`),
+`example/` (bundled env-check case dir: `device_config.toml` + `task_config.toml`),
+a README, and the original notebook as the interactive entry.
 
 > **Note:** The `tmp/` folder contains temporary scratch files. Ignore all files in `tmp/` — do not read, modify, or reference them.
 
