@@ -80,12 +80,14 @@ drive_name      = "res1_microwave"
 n_charge_cut = 30
 n_energy_cut = 12
 
-[MIST]
-method     = "propagator"   # "propagator" | "Shirley"
-coeff_step = 0.00628
-reference  = "both"
+[floquet]
+method          = "propagator"   # "propagator" | "Shirley"
+n_steps         = 1000           # propagator only
+reference       = "adiabatic"    # "adiabatic" | "bare"
+charge_amp_step = 0.0628
 
-# ... [time], [sweep], [readout], etc.
+# ... [pulse] (optional), [time], [sweep], etc. See
+# studies/driven_qr/mist/task_config_example/paper_q1_v2_example.toml
 ```
 
 `[simParams.<component_name>]` blocks are overlaid onto the matching device
@@ -95,16 +97,15 @@ NamedTuple per component.
 ## Usage Pattern
 
 ```julia
-include("module/components/bare/Transmon.jl")
-include("module/components/bare/Resonator.jl")
-include("module/components/composite/TransmonResonator.jl")
-include("module/components/bare/Driving.jl")
-include("module/SimulationConfig.jl")
-using .Transmon, .Resonator, .TransmonResonator, .Driving, .SimulationConfig
+# Repo root is the `SCQ` package; load everything with a single `using SCQ`.
+import Pkg
+ROOT = dirname(Base.current_project(@__DIR__))
+Pkg.activate(ROOT)
+using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving, SimulationConfig, ...
 
 cfg = load_mist_config(
-    "devices_config/paper_q1.toml",
-    "MIST/task_config/paper_q1_v2_example.toml",
+    joinpath(ROOT, "devices_config", "paper_q1.toml"),
+    joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"),
 )
 
 t_params = TransmonPhyParams(;          cfg.qubit.physicsParams...)

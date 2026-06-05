@@ -1,0 +1,8 @@
+# Example device for isolated_q/ng_sweep env-check (copy of devices_config/paper_q1.toml qubit).
+[components.qubit1]
+type = "transmon"
+
+    [components.qubit1.physicsParams]
+    Ec = 1.260
+    Ej = 42.49
+    ng = 0.0
