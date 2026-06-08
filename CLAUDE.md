@@ -8,6 +8,8 @@
 
 **SCQ.jl** (Superconducting Circuit Quantum) is a Julia-based simulation toolkit for **transmon qubits** and **circuit QED** systems. The author is a PhD student in quantum computing / superconducting qubit physics.
 
+> Cross-repo terminology (Experiment / probe / estimator / **model**) is defined in `D:\github\SCQO\CLAUDE.md` → Terminology. SCQ.jl is the **simulation / model** side: it builds the physics **models** that scqat's estimators fit and that a simulated probe runs forward.
+
 ### Primary Research Targets
 
 | Area | Description |
