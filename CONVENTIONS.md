@@ -132,6 +132,12 @@ example of this split.
 Hilbert-space truncations, so a new user verifies the toolchain with one command
 and CI can do the same.
 
+Each `run.jl` also exposes a `main(case)` function (behind a script guard) so a
+study can be driven from a **warm REPL** to skip per-run compile latency: start
+`julia -i dev/repl.jl`, then `includet(".../run.jl"); main(case)`. Tweaking TOML
+configs needs no Revise (they are re-read each call); Revise only hot-reloads
+Julia code edits. See copilot-instructions/CLAUDE.md sec. 4.6 for the full recipe.
+
 ---
 
 ## 7. Code style
