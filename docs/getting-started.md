@@ -133,9 +133,12 @@ So a complete run produces `example/output/results.h5` (data) and
 To run on your own parameters, build a case directory and point the entry at it:
 
 1. Make a folder anywhere outside the repo, e.g. `d:/cases/my_transmon/`.
-2. Copy a device template into it as `device_config.toml`:
-   copy `devices_config/single_transmon.toml` (or `paper_q1.toml`) ->
-   `d:/cases/my_transmon/device_config.toml`.
+2. Copy a current-format device template into it as `device_config.toml`:
+   copy `devices_config/paper_q1.toml` -> `d:/cases/my_transmon/device_config.toml`.
+   (This study reads only the `[components.qubit1]` block; the resonator /
+   coupling / drive in the template are ignored. The study's own
+   `studies/isolated_q/transmon/example/device_config.toml` is a trimmed,
+   guaranteed-matching alternative.)
 3. Copy the study's example task into it as `task_config.toml`:
    copy `studies/isolated_q/transmon/example/task_config.toml` ->
    `d:/cases/my_transmon/task_config.toml`.
@@ -161,7 +164,7 @@ recipe. A *category* groups studies that need the same set of device parameters.
 
 | Study (`studies/...`) | Computes | Task loader | Device template / required params |
 |---|---|---|---|
-| `isolated_q/transmon` | Charge-basis vs Duffing energy levels | `load_eigenstate_config` | qubit `Ec, Ej, ng` (`single_transmon.toml`) |
+| `isolated_q/transmon` | Charge-basis vs Duffing energy levels | `load_eigenstate_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
 | `isolated_q/ng_sweep` | Charge dispersion vs offset charge n_g | `load_eigenstate_config` | qubit `Ec, Ej` |
 | `isolated_q/jc_ratio` | Frequency / anharmonicity vs Ej/Ec | `load_eigenstate_config` | qubit `Ec, Ej` |
 | `isolated_q/get_ej_ec` | **Design tool:** fit `Ej, Ec` to a target f01 + anharmonicity | (task only) | **No device input** -- emits `output/device_config.toml` |
@@ -271,6 +274,10 @@ fully reconstructable from its folder alone.
   applied by the physics code, not at load time.
 - **Filenames are fixed.** The two inputs must be named exactly
   `device_config.toml` and `task_config.toml`.
+- **Use a current-format device template.** Templates must use the nested
+  `[components.<name>]` + `physicsParams` schema. `devices_config/single_transmon.toml`
+  is an older flat `[transmon]` format and will NOT load with the current loaders
+  -- copy `paper_q1.toml` (or another `[components.*]` file) instead.
 - **`get_ej_ec` has no device input** -- do not put a `device_config.toml` in its
   case dir; it produces one.
 - **No emoji** anywhere if you edit repo files (configs, code, notebooks) -- the
