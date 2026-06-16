@@ -7,6 +7,10 @@ runs or Jupyter notebooks for interactive exploration.
 
 See [CLAUDE.md](CLAUDE.md) for the full architecture, conventions, and module reference.
 
+New here? [docs/getting-started.md](docs/getting-started.md) is a step-by-step
+operator walkthrough: setup -> first run -> your own case directory -> the full
+study catalog.
+
 ## Running a study
 
 Each study under `studies/<category>/<study>/` is driven by a **case directory**
