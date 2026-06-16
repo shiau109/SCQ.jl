@@ -18,28 +18,45 @@ using SCQ                                                # package primitives
 include(joinpath(@__DIR__, "workflow.jl"))
 using .MISTOrchestrator
 
-# --- resolve the case directory ------------------------------------------------
-case = isempty(ARGS) ? joinpath(@__DIR__, "example") : abspath(ARGS[1])
-isdir(case) || error("case directory not found: $case")
-device_path = joinpath(case, "device_config.toml")
-task_path   = joinpath(case, "task_config.toml")
-(isfile(device_path) && isfile(task_path)) || error(
-    "case dir must contain device_config.toml and task_config.toml: $case")
+"""
+    main(case=<example/>) -> result
 
-# --- load config and map onto the storage layout under <case>/output/ ----------
-cfg = load_mist_config(device_path, task_path)
-data_root   = joinpath(case, "output")
-device_name = "device"
-task_name   = cfg.metadata === nothing ? "mist" :
-              String(get(cfg.metadata, :experiment_name, "mist"))
+Run the MIST pipeline on a case directory (device_config.toml + task_config.toml),
+writing raw HDF5 under <case>/output/ and returning the `run_mist_task` result.
+Re-callable from a warm REPL (see dev/repl.jl) so the (large) compile cost is
+paid once, not on every run.
+"""
+function main(case::AbstractString = joinpath(@__DIR__, "example"))
+    # --- resolve the case directory --------------------------------------------
+    case = abspath(case)
+    isdir(case) || error("case directory not found: $case")
+    device_path = joinpath(case, "device_config.toml")
+    task_path   = joinpath(case, "task_config.toml")
+    (isfile(device_path) && isfile(task_path)) || error(
+        "case dir must contain device_config.toml and task_config.toml: $case")
 
-println("MIST run")
-println("  case       = ", case)
-println("  experiment = ", task_name)
-println("  sweep      = ", cfg.sweep.mode, " | floquet = ", cfg.floquet.method,
-        " | pulse = ", cfg.pulse === nothing ? "(constant drive)" : cfg.pulse.pulse_shape)
+    # --- load config and map onto the storage layout under <case>/output/ ------
+    cfg = load_mist_config(device_path, task_path)
+    data_root   = joinpath(case, "output")
+    device_name = "device"
+    task_name   = cfg.metadata === nothing ? "mist" :
+                  String(get(cfg.metadata, :experiment_name, "mist"))
 
-result = run_mist_task(cfg; data_root = data_root, device_name = device_name,
-                       task_name = task_name, verbose = true)
+    println("MIST run")
+    println("  case       = ", case)
+    println("  experiment = ", task_name)
+    println("  sweep      = ", cfg.sweep.mode, " | floquet = ", cfg.floquet.method,
+            " | pulse = ", cfg.pulse === nothing ? "(constant drive)" : cfg.pulse.pulse_shape)
 
-println("\n[done] outputs under: ", result.paths.task_root)
+    result = run_mist_task(cfg; data_root = data_root, device_name = device_name,
+                           task_name = task_name, verbose = true)
+
+    println("\n[done] outputs under: ", result.paths.task_root)
+    return result
+end
+
+# Script mode: `julia run.jl [<case-dir>]`. The guard stops auto-execution when
+# this file is `include`d into a warm REPL, so you can call `main(case)` yourself.
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(isempty(ARGS) ? joinpath(@__DIR__, "example") : ARGS[1])
+end

@@ -336,6 +336,31 @@ cfg.sweep.mode            # "grid" or "list"
 
 See **§4.5** for the Device + Task config format and examples.
 
+### 4.6 Fast iteration / dev loop (avoid paying compile time every run)
+
+`julia studies/.../run.jl <case>` is a fresh process, so the whole stack
+(QuantumToolbox, CairoMakie, HDF5, ...) is JIT-compiled before a sub-second sim
+runs -- the compile cost dominates and repeats on every invocation. To iterate
+quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
+`run.jl` exposes `main(case)`; a `PROGRAM_FILE == @__FILE__` script guard keeps
+`julia run.jl <case>` working unchanged.
+
+- **Tweaking TOML configs (no Revise needed)** -- configs are data, re-read on
+  every `main()` call:
+  ```julia
+  julia> import Pkg; Pkg.activate("D:/github/SCQ.jl"); using SCQ
+  julia> include("studies/isolated_q/transmon/run.jl")   # first call compiles
+  julia> @time main("D:/cases/my_case")   # edit task_config.toml; rerun = instant
+  ```
+- **Editing Julia code (Revise)** -- `julia -i dev/repl.jl`, then
+  `includet("studies/.../run.jl"); main(case)`; edits to `workflow.jl` / `src/`
+  hot-reload, no restart. (If a `workflow.jl` edit does not reload, `includet`
+  that file directly.) Revise is a dev tool that lives in your default global
+  env, NOT `Project.toml`: install once with
+  `julia -e 'using Pkg; Pkg.activate(); Pkg.add("Revise")'`.
+- **One-shot throwaway run** -- `julia -O0 --compile=min studies/.../run.jl <case>`
+  compiles fastest (slower runtime, irrelevant when the sim is tiny). No setup.
+
 ---
 
 ## 5. Module Summary
