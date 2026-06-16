@@ -275,9 +275,8 @@ fully reconstructable from its folder alone.
 - **Filenames are fixed.** The two inputs must be named exactly
   `device_config.toml` and `task_config.toml`.
 - **Use a current-format device template.** Templates must use the nested
-  `[components.<name>]` + `physicsParams` schema. `devices_config/single_transmon.toml`
-  is an older flat `[transmon]` format and will NOT load with the current loaders
-  -- copy `paper_q1.toml` (or another `[components.*]` file) instead.
+  `[components.<name>]` + `physicsParams` schema (e.g. `paper_q1.toml`). An older
+  flat `[transmon]`-style file will NOT load with the current loaders.
 - **`get_ej_ec` has no device input** -- do not put a `device_config.toml` in its
   case dir; it produces one.
 - **No emoji** anywhere if you edit repo files (configs, code, notebooks) -- the
