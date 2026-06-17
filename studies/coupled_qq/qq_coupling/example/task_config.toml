@@ -1,0 +1,14 @@
+# coupled_qq/qq_coupling task. Loader: SimulationConfig.load_qq_coupling_config.
+[metadata]
+experiment_name = "qubit_qubit_coupling"
+
+[target]
+qubit1_name   = "qubit1"
+qubit2_name   = "qubit2"
+coupling_name = "q1_q2_coupling"
+
+[simParams.qubit1]
+n_energy_cut = 3   # Duffing levels (small for the env check; raise for real runs)
+
+[simParams.qubit2]
+n_energy_cut = 3

@@ -1,0 +1,54 @@
+# Example device for coupled_network/switched_transfer env-check
+# (copy of devices_config/three_transmon_resonator.toml).
+# Star topology: q1 - q2 - q3, q2 - r2.  Units: angular GHz (rad/ns).
+[components.q1]
+type = "qubit"
+
+    [components.q1.physicsParams]
+    omega = 25.132741    # 2*pi*4.0 GHz
+    gamma = 0.000628     # 2*pi*0.0001 (T1 rate)
+
+[components.q2]
+type = "qubit"
+
+    [components.q2.physicsParams]
+    omega = 25.132741
+    gamma = 0.000628
+
+[components.q3]
+type = "qubit"
+
+    [components.q3.physicsParams]
+    omega = 25.132741
+    gamma = 0.000628
+
+[components.r2]
+type = "resonator"
+
+    [components.r2.physicsParams]
+    omega   = 37.699112  # 2*pi*6.0 GHz (detuned from the qubits)
+    kappa_i = 0.006283   # 2*pi*0.001
+
+[interactions.q1_q2]
+type = "coupling"
+target_1 = "q1"
+target_2 = "q2"
+
+    [interactions.q1_q2.physicsParams]
+    g = 0.00628        # 2*pi*0.01
+
+[interactions.q2_q3]
+type = "coupling"
+target_1 = "q2"
+target_2 = "q3"
+
+    [interactions.q2_q3.physicsParams]
+    g = 0.00628
+
+[interactions.q2_r2]
+type = "coupling"
+target_1 = "q2"
+target_2 = "r2"
+
+    [interactions.q2_r2.physicsParams]
+    g = 0.00628

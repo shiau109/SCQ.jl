@@ -82,6 +82,10 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   │   └── get_ej_ec/          ← device-DESIGN: fit Ej,Ec (no input device cfg; emits one)
 │   ├── coupled_qr/             ← qubit+resonator+coupling (undriven)
 │   │   └── qr_coupling/        ← static dispersive spectrum, dressed-state labeling
+│   ├── coupled_qq/             ← two qubits+coupling (undriven)
+│   │   └── qq_coupling/        ← static QQ/ZZ coupling, cross-Kerr (chi) + ZZ
+│   ├── coupled_network/        ← arbitrary qubit+resonator graph, open-system dynamics
+│   │   └── switched_transfer/  ← step-switched exchange couplings, excitation transfer
 │   ├── driven_q/               ← flux-driven qubit + resonator
 │   │   └── parametric_drive/   ← parametric (flux-modulation) sim + sweep
 │   ├── driven_r/               ← driven resonator (readout)
@@ -298,6 +302,8 @@ task TOML has no `[readout]` section, both `cfg.pulse` and `cfg.readout` are
 - **Task-specific loaders** combine device + task config, extracting only relevant components:
   - `load_eigenstate_config(device_path, task_path)` — single component (`active_component`)
   - `load_qr_coupling_config(device_path, task_path)` — undriven qubit-resonator coupling (qubit, resonator, coupling); no drive/waveguide
+  - `load_qq_coupling_config(device_path, task_path)` — undriven qubit-qubit coupling (qubit1, qubit2, coupling); no resonator/drive
+  - `load_coupled_dynamics_config(device_path, task_path)` — open-system network dynamics (qubits, resonator, couplings, schedule of switched box couplings, time, initial)
   - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
   - `load_readout_config(device_path, task_path)` — readout pulse-shaping loader (resonator, drive, waveguide, pulse?, readout?)
   - `load_parametric_config(device_path, task_path)` — parametric / flux-modulation task
@@ -442,6 +448,8 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   - `load_device_config(file)` → NamedTuple with `components`, `interactions`, `drives`
   - `load_eigenstate_config(device, task)` → single-component task config (`active_component`)
   - `load_qr_coupling_config(device, task)` → undriven qubit-resonator coupling (qubit, resonator, coupling)
+  - `load_qq_coupling_config(device, task)` → undriven qubit-qubit coupling (qubit1, qubit2, coupling)
+  - `load_coupled_dynamics_config(device, task)` → open-system network dynamics (qubits, resonator, couplings, schedule, time, initial)
   - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
   - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars). The `[readout]` section is **optional**: when absent, both `pulse` and `readout` are `nothing`.
   - `load_parametric_config(device, task)` → parametric / flux-modulation task config

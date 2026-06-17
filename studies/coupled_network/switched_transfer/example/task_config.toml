@@ -1,0 +1,45 @@
+# coupled_network/switched_transfer env-check task.
+# Loader: SimulationConfig.load_coupled_dynamics_config.
+# Prepare q1 in |e>, then move the excitation q1 -> q2 -> q3 by switching the
+# exchange couplings on one window at a time (sequential). g taken from device.
+[metadata]
+experiment_name = "q1_to_q3_transfer"
+
+[target]
+qubits    = ["q1", "q2", "q3"]
+resonator = "r2"
+
+[simParams.q1]
+n_energy_cut = 2     # two-level qubits
+
+[simParams.q2]
+n_energy_cut = 2
+
+[simParams.q3]
+n_energy_cut = 2
+
+[simParams.r2]
+dim = 4              # small Fock truncation for the env check
+
+[initial]
+excited = ["q1"]
+
+[time]
+t_end = 40.0         # ns
+dt    = 0.05         # output grid (mesolve integrates adaptively)
+
+# Sequential box windows. Coupling strength g comes from the device file.
+[[schedule]]
+coupling = "q1_q2"
+t_on  = 0.0
+t_off = 12.5         # ~ pi/(2g): full q1 -> q2 swap
+
+[[schedule]]
+coupling = "q2_q3"
+t_on  = 12.5
+t_off = 25.0         # q2 -> q3 swap
+
+[[schedule]]
+coupling = "q2_r2"
+t_on  = 25.0
+t_off = 37.5         # q2 <-> r2 (q2 empty here; a park/readout step)
