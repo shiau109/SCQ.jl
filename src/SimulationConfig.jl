@@ -4,6 +4,8 @@ using TOML
 
 export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
 export load_qr_coupling_config
+export load_qq_coupling_config
+export load_coupled_dynamics_config
 export load_parametric_config
 export expand_sweep
 export print_device_config, list_configs
@@ -141,6 +143,30 @@ function _find_interaction(section, name1::String, name2::String)
     return nothing
 end
 
+"""
+    _require_component(dev, name::String) → entry
+
+Look up a device component by name, raising a clear error (instead of a bare
+`KeyError`) when it is absent.
+"""
+function _require_component(dev, name::String)
+    (dev.components !== nothing && haskey(dev.components, Symbol(name))) ||
+        error("device has no component named \"$name\"")
+    return dev.components[Symbol(name)]
+end
+
+"""
+    _require_interaction(dev, name::String) → entry
+
+Look up a device interaction by name, raising a clear error (instead of a bare
+`KeyError`) when it is absent.
+"""
+function _require_interaction(dev, name::String)
+    (dev.interactions !== nothing && haskey(dev.interactions, Symbol(name))) ||
+        error("device has no interaction named \"$name\"")
+    return dev.interactions[Symbol(name)]
+end
+
 # ═══════════════════════════════════════════════════════════════════════
 # Device config loader
 # ═══════════════════════════════════════════════════════════════════════
@@ -268,6 +294,192 @@ function load_qr_coupling_config(device_path::String, task_path::String)
     coupling  = dev.interactions[Symbol(target_sec["coupling_name"])]
 
     return (; metadata, qubit, resonator, coupling)
+end
+
+"""
+    load_qq_coupling_config(device_path, task_path) → NamedTuple
+
+Load an undriven qubit-qubit coupling task. Returns:
+- `metadata`: experiment metadata (or `nothing`)
+- `qubit1`:   first transmon component (with simParams overlay)
+- `qubit2`:   second transmon component (with simParams overlay)
+- `coupling`: qubit-qubit interaction
+
+No resonator, no drive — this is the static two-transmon Hamiltonian used to
+extract the cross-Kerr (chi) and ZZ shifts. Each qubit is approximated as a
+Duffing oscillator (`transmon_approx` + `build_duffing_hamiltonian`), so the
+qubit `simParams` carry `n_energy_cut` (the Fock truncation / number of levels).
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "qubit_qubit_coupling"
+
+[target]
+qubit1_name   = "qubit1"
+qubit2_name   = "qubit2"
+coupling_name = "q1_q2_coupling"
+
+[simParams.qubit1]
+n_energy_cut = 3
+
+[simParams.qubit2]
+n_energy_cut = 3
+```
+
+## Example
+```julia
+cfg = load_qq_coupling_config("studies/coupled_qq/qq_coupling/example/device_config.toml",
+                              "studies/coupled_qq/qq_coupling/example/task_config.toml")
+omega1, alpha1 = transmon_approx(cfg.qubit1.physicsParams.Ej, cfg.qubit1.physicsParams.Ec)
+g = cfg.coupling.physicsParams.g
+```
+"""
+function load_qq_coupling_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_qq_coupling_config: task config missing [target] section")
+    target_sec = task["target"]
+    for key in ("qubit1_name", "qubit2_name", "coupling_name")
+        haskey(target_sec, key) ||
+            error("load_qq_coupling_config: [target] missing required key \"$key\"")
+    end
+    q1name = target_sec["qubit1_name"]
+    q2name = target_sec["qubit2_name"]
+    cname  = target_sec["coupling_name"]
+
+    qubit1   = _attach_sim_params(_require_component(dev, q1name), task, q1name)
+    qubit2   = _attach_sim_params(_require_component(dev, q2name), task, q2name)
+    coupling = _require_interaction(dev, cname)
+
+    for (name, comp) in ((q1name, qubit1), (q2name, qubit2))
+        comp.physicsParams === nothing &&
+            error("load_qq_coupling_config: qubit \"$name\" has no [physicsParams]")
+        for p in (:Ec, :Ej)
+            hasproperty(comp.physicsParams, p) ||
+                error("load_qq_coupling_config: qubit \"$name\" requires physicsParams.$p, missing in $device_path")
+        end
+    end
+    (coupling.physicsParams !== nothing && hasproperty(coupling.physicsParams, :g)) ||
+        error("load_qq_coupling_config: coupling \"$cname\" requires physicsParams.g, missing in $device_path")
+
+    return (; metadata, qubit1, qubit2, coupling)
+end
+
+"""
+    load_coupled_dynamics_config(device_path, task_path) → NamedTuple
+
+Load an open-system coupled-network dynamics task: an arbitrary set of qubits +
+one resonator, with a schedule of (step-switched) exchange couplings. Used by the
+`coupled_network` studies (e.g. switched state transfer). Returns:
+
+- `metadata`  : `[metadata]` block or `nothing`
+- `qubits`    : ordered `Vector` of `(name::Symbol, comp)` (simParams overlaid)
+- `resonator` : `(name::Symbol, comp)` (simParams overlaid)
+- `couplings` : `Vector` of `(name::Symbol, entry)` for every coupling referenced
+                by the schedule (`entry.target_1/target_2/physicsParams.g`)
+- `schedule`  : `Vector` of `(coupling::String, t_on::Float64, t_off::Float64)`
+                box windows; coupling strength comes from the device `g`
+- `time`      : `(t_end, dt)` simulation time grid
+- `initial`   : `(excited::Vector{String},)` qubit names prepared in |e>
+
+Physics convention: frequencies/rates are angular (rad/ns), times in ns
+(no auto-2pi conversion); qubits are treated as the truncation given by their
+`[simParams].n_energy_cut` (2 for a two-level model), the resonator by `dim`.
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "q1_to_q3_transfer"
+
+[target]
+qubits    = ["q1", "q2", "q3"]
+resonator = "r2"
+
+[simParams.q1]
+n_energy_cut = 2          # ... q2, q3 likewise
+[simParams.r2]
+dim = 4
+
+[initial]
+excited = ["q1"]          # prepared in |e>
+
+[time]
+t_end = 40.0
+dt    = 0.05
+
+[[schedule]]              # sequential box windows; g taken from the device
+coupling = "q1_q2"
+t_on  = 0.0
+t_off = 12.5
+
+[[schedule]]
+coupling = "q2_q3"
+t_on  = 12.5
+t_off = 25.0
+```
+"""
+function load_coupled_dynamics_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_coupled_dynamics_config: task config missing [target] section")
+    tgt = task["target"]
+    haskey(tgt, "qubits")    || error("load_coupled_dynamics_config: [target] missing 'qubits'")
+    haskey(tgt, "resonator") || error("load_coupled_dynamics_config: [target] missing 'resonator'")
+    qnames = String.(tgt["qubits"])
+    rname  = String(tgt["resonator"])
+
+    qubits = [(; name = Symbol(q),
+                 comp = _attach_sim_params(_require_component(dev, q), task, q))
+              for q in qnames]
+    resonator = (; name = Symbol(rname),
+                   comp = _attach_sim_params(_require_component(dev, rname), task, rname))
+
+    haskey(task, "schedule") ||
+        error("load_coupled_dynamics_config: missing [[schedule]] entries")
+    raw = task["schedule"]
+    raw isa AbstractVector ||
+        error("load_coupled_dynamics_config: schedule must be an array of tables ([[schedule]])")
+    schedule = NamedTuple[]
+    for (i, s) in enumerate(raw)
+        for k in ("coupling", "t_on", "t_off")
+            haskey(s, k) || error("load_coupled_dynamics_config: schedule entry $i missing \"$k\"")
+        end
+        push!(schedule, (; coupling = String(s["coupling"]),
+                           t_on = Float64(s["t_on"]), t_off = Float64(s["t_off"])))
+    end
+
+    cnames = unique(String[s.coupling for s in schedule])
+    couplings = [(; name = Symbol(c), entry = _require_interaction(dev, c)) for c in cnames]
+
+    # --- validation (clear errors, not bare KeyErrors) ---
+    for q in qubits
+        (q.comp.physicsParams !== nothing && hasproperty(q.comp.physicsParams, :omega)) ||
+            error("load_coupled_dynamics_config: qubit \"$(q.name)\" requires physicsParams.omega, missing in $device_path")
+    end
+    (resonator.comp.physicsParams !== nothing && hasproperty(resonator.comp.physicsParams, :omega)) ||
+        error("load_coupled_dynamics_config: resonator \"$(resonator.name)\" requires physicsParams.omega, missing in $device_path")
+    for c in couplings
+        (c.entry.physicsParams !== nothing && hasproperty(c.entry.physicsParams, :g)) ||
+            error("load_coupled_dynamics_config: coupling \"$(c.name)\" requires physicsParams.g, missing in $device_path")
+    end
+
+    haskey(task, "time") || error("load_coupled_dynamics_config: missing [time] section")
+    tm = task["time"]
+    time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
+
+    excited = haskey(task, "initial") ? String.(get(task["initial"], "excited", String[])) : String[]
+    initial = (; excited)
+
+    return (; metadata, qubits, resonator, couplings, schedule, time, initial)
 end
 
 """

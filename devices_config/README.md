@@ -19,7 +19,8 @@ cutoffs.
 ## Available Device Configs
 
 - `paper_q1.toml` — Paper Q1 transmon + readout resonator + waveguide + drive.
-- `single_transmon.toml` — Minimal single-transmon device.
+- `two_transmon.toml` — Two coupled transmons (qubit1 + qubit2 + q1_q2 coupling), for QQ/ZZ coupling studies.
+- `three_transmon_resonator.toml` — Three 2-level qubits + one resonator, star-coupled at q2 (q1-q2, q2-q3, q2-r2), for coupled-network dynamics.
 
 ## Device TOML Layout
 
@@ -134,6 +135,8 @@ readout pulse shaping, use `load_readout_config(device, task)` and access
 |----------|---------------------------|
 | `load_device_config(path)` | `components`, `interactions`, `drives` |
 | `load_eigenstate_config(dev, task)` | `metadata`, `component` |
+| `load_qq_coupling_config(dev, task)` | `metadata`, `qubit1`, `qubit2`, `coupling` |
+| `load_coupled_dynamics_config(dev, task)` | `metadata`, `qubits`, `resonator`, `couplings`, `schedule`, `time`, `initial` |
 | `load_mist_config(dev, task)` | `metadata`, `qubit`, `resonator`, `coupling`, `drive`, `waveguide`, `floquet`, `pulse`, `time`, `sweep` |
 | `load_readout_config(dev, task)` | `metadata`, `resonator`, `drive`, `waveguide`, `pulse`, `readout` |
 
