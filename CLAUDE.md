@@ -51,6 +51,7 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   │   ├── bare/                    ← Atomic components (no struct deps)
 │   │   │   ├── Transmon.jl          ← Transmon Hamiltonian (charge & energy basis)
 │   │   │   ├── Resonator.jl         ← Bare resonator (omega only)
+│   │   │   ├── Qubit.jl             ← Bare 2-level qubit (omega, gamma; dim=2)
 │   │   │   ├── Driving.jl           ← Drive + pulse-shape parameter structs
 │   │   │   └── DuffingOscillator.jl ← Duffing (Fock-basis) transmon approximation
 │   │   └── composite/               ← Composite components (built from bare)
@@ -183,6 +184,7 @@ target = "res1"
 Each component's `type` field maps to a struct in `src/components/`:
 - `"transmon"` → `TransmonPhyParams` + `TransmonSimParams`
 - `"resonator"` → `ResonatorPhyParams`
+- `"qubit"` → `QubitPhyParams` (resonator-like 2-level system; dim forced to 2)
 - `"coupling"` → `TransmonResonatorPhyParams`
 - `"waveguide"` → `ResonatorWaveguidePhyParams` (single `target` =
   resonator name; auto-detected by `load_mist_config` /
@@ -386,6 +388,13 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
 - **Note:** Drive-amplitude / photon-number helpers (`amp_func`,
   `photon_to_resonator_drive_amp`, `resonator_drive_amp_to_photon`) and the
   intracavity-field functions live in `composite/ResonatorWaveguide.jl`.
+
+### `bare/Qubit.jl`
+- **Struct:** `QubitPhyParams` (omega, gamma) — a two-level ("dim = 2") system:
+  resonator-like, but truncated to 2 levels. `omega` is the qubit frequency,
+  `gamma` the T1 (energy-relaxation) loss rate. dim is intentionally absent (a
+  qubit is definitionally 2-level), so consumers always build it at dim 2 — e.g.
+  `coupled_network/switched_transfer`.
 
 ### `composite/TransmonResonator.jl`
 - **Struct:** `TransmonResonatorPhyParams` (g, X_eff) — composite component describing the transmon–resonator link. `X_eff` is the effective dispersive shift χ (GHz), used by readout routines to obtain conditional |g⟩/|e⟩ responses by shifting the drive frequency by ∓X_eff.

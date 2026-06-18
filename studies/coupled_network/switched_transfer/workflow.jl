@@ -36,16 +36,19 @@ module SwitchedTransferStudy
     """
     function build_coupled_system(cfg)
         # --- ordered elements: qubits then resonator ---
+        # Build each element's physics struct, then reduce to the generic
+        # (omega, loss, dim) tuple the graph assembler below works with. A qubit
+        # is definitionally 2-level, so its dim is forced to 2 (QubitPhyParams
+        # carries no dim); the resonator keeps a task-tunable Fock truncation.
         elems = NamedTuple[]
         for q in cfg.qubits
-            dim  = q.comp.simParams === nothing ? 2 : Int(get(q.comp.simParams, :n_energy_cut, 2))
-            loss = Float64(hasproperty(q.comp.physicsParams, :gamma) ? q.comp.physicsParams.gamma : 0.0)
-            push!(elems, (; name = q.name, kind = :qubit, dim, omega = Float64(q.comp.physicsParams.omega), loss))
+            phys = QubitPhyParams(; q.comp.physicsParams...)
+            push!(elems, (; name = q.name, kind = :qubit, dim = 2, omega = phys.omega, loss = phys.gamma))
         end
         let r = cfg.resonator
+            phys = ResonatorPhyParams(; r.comp.physicsParams...)
             dim  = r.comp.simParams === nothing ? 5 : Int(get(r.comp.simParams, :dim, 5))
-            loss = Float64(hasproperty(r.comp.physicsParams, :kappa_i) ? r.comp.physicsParams.kappa_i : 0.0)
-            push!(elems, (; name = r.name, kind = :resonator, dim, omega = Float64(r.comp.physicsParams.omega), loss))
+            push!(elems, (; name = r.name, kind = :resonator, dim, omega = phys.omega, loss = phys.kappa_i))
         end
 
         n    = length(elems)

@@ -17,6 +17,7 @@ using Reexport
 # --- bare components (atomic; no sibling deps) ---
 include("components/bare/Transmon.jl");              @reexport using .Transmon
 include("components/bare/Resonator.jl");             @reexport using .Resonator
+include("components/bare/Qubit.jl");                 @reexport using .Qubit
 include("components/bare/Driving.jl");               @reexport using .Driving
 include("components/bare/DuffingOscillator.jl");     @reexport using .DuffingOscillator
 

@@ -61,8 +61,22 @@ target = "res1"
 ```
 
 Top-level sections: `[components.*]`, `[interactions.*]`, `[drives.*]`. Each
-entry has a `type` string (used to decide which `*PhyParams` struct to
-construct) and a `physicsParams` sub-table containing the numbers.
+entry has a `type` string and a `physicsParams` sub-table containing the
+numbers. The `type` names which `*PhyParams` struct the component maps to; task
+loaders select components by **name** (from the task `[target]`) and the
+study/notebook code constructs the matching struct. (`type` itself is
+descriptive metadata — only `print_device_config` reads it directly.)
+
+### Usable `type` values
+
+| Section | `type` | Maps to struct |
+|---------|--------|----------------|
+| `[components.*]`   | `transmon`  | `TransmonPhyParams` (+ `TransmonSimParams`) |
+| `[components.*]`   | `qubit`     | `QubitPhyParams` (2-level; dim forced to 2) |
+| `[components.*]`   | `resonator` | `ResonatorPhyParams` |
+| `[interactions.*]` | `coupling`  | `TransmonResonatorPhyParams` |
+| `[interactions.*]` | `waveguide` | `ResonatorWaveguidePhyParams` |
+| `[drives.*]`       | `driving`   | `DrivingPhyParams` |
 
 ## Task TOML Layout (excerpt)
 

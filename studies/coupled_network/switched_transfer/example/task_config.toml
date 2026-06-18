@@ -9,8 +9,10 @@ experiment_name = "q1_to_q3_transfer"
 qubits    = ["q1", "q2", "q3"]
 resonator = "r2"
 
+# Qubit dim is forced to 2 by the qubit component (QubitPhyParams); these
+# n_energy_cut entries are no longer read for qubits (kept only as documentation).
 [simParams.q1]
-n_energy_cut = 2     # two-level qubits
+n_energy_cut = 2     # (ignored; qubit is always 2-level)
 
 [simParams.q2]
 n_energy_cut = 2
