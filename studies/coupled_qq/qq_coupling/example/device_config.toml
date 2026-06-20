@@ -17,7 +17,7 @@ type = "transmon"
     ng = 0.0
 
 [interactions.q1_q2_coupling]
-type = "coupling"
+type = "exchange_coupling"
 target_1 = "qubit1"
 target_2 = "qubit2"
 

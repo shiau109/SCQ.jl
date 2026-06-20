@@ -74,7 +74,7 @@ module SwitchedTransferStudy
         windows = NamedTuple[]
         for s in cfg.schedule
             (i, j, g) = coup[Symbol(s.coupling)]
-            C = b[i]' * b[j] + b[i] * b[j]'
+            C = exchange_coupling_op(b[i], b[j])
             coef = let g = g, ton = s.t_on, toff = s.t_off
                 (p, t) -> (ton <= t < toff) ? g : 0.0
             end

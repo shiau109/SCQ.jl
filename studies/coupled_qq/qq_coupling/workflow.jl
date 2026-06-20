@@ -1,11 +1,13 @@
 # coupled_qq / qq_coupling -- study workflow (compute). See ../../../CONVENTIONS.md.
 #
-# Category coupled_qq: studies needing two qubits + a qubit-qubit coupling
-# (undriven). Each transmon is approximated as a Duffing oscillator; the static
-# two-qubit Hamiltonian is
+# Category coupled_qq: studies needing two qubits + a qubit-qubit exchange
+# coupling (undriven). Each transmon is approximated as a Duffing oscillator; the
+# static two-qubit Hamiltonian is
 #   H = w1 a1'a1 + (a1/2) a1'a1'a1a1  (x) I2  +  I1 (x) (w2 ...)  +  g (a1 a2' + a1' a2)
-# Diagonalize H, label the lowest dressed states by their dominant bare |q1,q2>,
-# and extract the cross-Kerr (chi) and ZZ shifts (perturbative vs numerical).
+# where the last term is the transverse / XY (exchange) coupling built by the
+# ExchangeCoupling composite. Diagonalize H, label the lowest dressed states by
+# their dominant bare |q1,q2>, and extract the cross-Kerr (chi) and ZZ shifts
+# (perturbative vs numerical).
 
 module QQCouplingStudy
 
@@ -45,15 +47,15 @@ module QQCouplingStudy
         omega2, alpha2 = transmon_approx(cfg.qubit2.physicsParams.Ej, cfg.qubit2.physicsParams.Ec)
         n1 = cfg.qubit1.simParams.n_energy_cut
         n2 = cfg.qubit2.simParams.n_energy_cut
-        g  = cfg.coupling.physicsParams.g
+        coupling = ExchangeCouplingPhyParams(; cfg.coupling.physicsParams...)
+        g = coupling.g
 
         H1, a1 = build_duffing_hamiltonian(omega1, alpha1, n1)
         H2, a2 = build_duffing_hamiltonian(omega2, alpha2, n2)
         I1, I2 = qeye(n1), qeye(n2)
 
         H_bare      = tensor(H1, I2) + tensor(I1, H2)
-        coupling_op = tensor(a1, a2') + tensor(a1', a2)
-        H_int       = g * coupling_op
+        H_int       = g * exchange_coupling_op(tensor(a1, I2), tensor(I1, a2))
 
         lambda_s, psi_s, _ = eigenstates(H_bare + H_int)
 
