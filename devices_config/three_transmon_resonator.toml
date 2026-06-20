@@ -32,7 +32,7 @@ type = "resonator"
     kappa_i = 0.006283   # 2*pi*0.001
 
 [interactions.q1_q2]
-type = "coupling"
+type = "exchange_coupling"
 target_1 = "q1"
 target_2 = "q2"
 
@@ -40,13 +40,15 @@ target_2 = "q2"
     g = 0.125664         # 2*pi*0.02 GHz -> resonant swap in pi/(2g) ~ 12.5 ns
 
 [interactions.q2_q3]
-type = "coupling"
+type = "exchange_coupling"
 target_1 = "q2"
 target_2 = "q3"
 
     [interactions.q2_q3.physicsParams]
     g = 0.125664
 
+# Qubit-resonator coupling stays type "coupling" (transmon-resonator); only the
+# qubit-qubit exchange links above are "exchange_coupling".
 [interactions.q2_r2]
 type = "coupling"
 target_1 = "q2"

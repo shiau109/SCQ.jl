@@ -19,8 +19,8 @@ cutoffs.
 ## Available Device Configs
 
 - `paper_q1.toml` — Paper Q1 transmon + readout resonator + waveguide + drive.
-- `two_transmon.toml` — Two coupled transmons (qubit1 + qubit2 + q1_q2 coupling), for QQ/ZZ coupling studies.
-- `three_transmon_resonator.toml` — Three 2-level qubits + one resonator, star-coupled at q2 (q1-q2, q2-q3, q2-r2), for coupled-network dynamics.
+- `two_transmon.toml` — Two coupled transmons (qubit1 + qubit2 + q1_q2 exchange coupling), for QQ/ZZ coupling studies.
+- `three_transmon_resonator.toml` — Three 2-level qubits + one resonator, star-coupled at q2 (q1-q2, q2-q3 exchange; q2-r2 coupling), for coupled-network dynamics.
 
 ## Device TOML Layout
 
@@ -74,7 +74,8 @@ descriptive metadata — only `print_device_config` reads it directly.)
 | `[components.*]`   | `transmon`  | `TransmonPhyParams` (+ `TransmonSimParams`) |
 | `[components.*]`   | `qubit`     | `QubitPhyParams` (2-level; dim forced to 2) |
 | `[components.*]`   | `resonator` | `ResonatorPhyParams` |
-| `[interactions.*]` | `coupling`  | `TransmonResonatorPhyParams` |
+| `[interactions.*]` | `coupling`  | `TransmonResonatorPhyParams` (dispersive transmon-resonator; `g` + `X_eff`) |
+| `[interactions.*]` | `exchange_coupling` | `ExchangeCouplingPhyParams` (transverse / XY exchange, `g`; qubit-qubit links) |
 | `[interactions.*]` | `waveguide` | `ResonatorWaveguidePhyParams` |
 | `[drives.*]`       | `driving`   | `DrivingPhyParams` |
 

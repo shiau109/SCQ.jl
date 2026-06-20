@@ -24,6 +24,7 @@ include("components/bare/DuffingOscillator.jl");     @reexport using .DuffingOsc
 # --- composite components (built from bare) ---
 include("components/composite/TransmonResonator.jl");  @reexport using .TransmonResonator
 include("components/composite/ResonatorWaveguide.jl"); @reexport using .ResonatorWaveguide
+include("components/composite/ExchangeCoupling.jl");    @reexport using .ExchangeCoupling
 
 # --- config loader (zero physics deps) ---
 include("SimulationConfig.jl");                     @reexport using .SimulationConfig

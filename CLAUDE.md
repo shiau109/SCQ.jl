@@ -185,7 +185,11 @@ Each component's `type` field maps to a struct in `src/components/`:
 - `"transmon"` → `TransmonPhyParams` + `TransmonSimParams`
 - `"resonator"` → `ResonatorPhyParams`
 - `"qubit"` → `QubitPhyParams` (resonator-like 2-level system; dim forced to 2)
-- `"coupling"` → `TransmonResonatorPhyParams`
+- `"coupling"` → `TransmonResonatorPhyParams` (dispersive transmon-resonator
+  coupling; carries `g` + `X_eff`)
+- `"exchange_coupling"` → `ExchangeCouplingPhyParams` (transverse / XY exchange
+  `g(sigma+_1 sigma-_2 + sigma-_1 sigma+_2) = (g/2)(X1 X2 + Y1 Y2)`; used for
+  qubit-qubit links)
 - `"waveguide"` → `ResonatorWaveguidePhyParams` (single `target` =
   resonator name; auto-detected by `load_mist_config` /
   `load_readout_config`).
