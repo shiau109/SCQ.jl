@@ -23,21 +23,24 @@ function main(case::AbstractString = joinpath(@__DIR__, "example"))
     outdir = joinpath(case, "output"); mkpath(outdir)
     outfile = joinpath(outdir, "results.h5")
     h5open(outfile, "w") do f
-        f["omega"]         = collect(Float64, res.omega)
-        f["alpha"]         = collect(Float64, res.alpha)
-        f["chi_numerical"] = collect(Float64, res.chi_numerical)
-        f["lambda"]        = collect(Float64, res.lambda)
-        f["idx"]           = collect(Int, res.idx)
-        f["overlap"]       = collect(Float64, res.overlap)
+        # Per-detuning arrays (length n; n = 1 for a single nominal point).
+        f["delta"]          = collect(Float64, res.delta)
+        f["omega1"]         = collect(Float64, res.omega1)
+        f["chi_perturb"]    = collect(Float64, res.chi_perturb)
+        f["zz_perturb"]     = collect(Float64, res.zz_perturb)
+        f["chi1_numerical"] = collect(Float64, res.chi1_numerical)
+        f["chi2_numerical"] = collect(Float64, res.chi2_numerical)
+        f["zz_numerical"]   = collect(Float64, res.zz_numerical)
+        f["overlap"]        = collect(Float64, res.overlap)
+        # Fixed scalars.
         attrs = HDF5.attributes(f)
-        attrs["g"]           = res.g
-        attrs["chi_perturb"] = res.chi_perturb
-        attrs["zz_perturb"]  = res.zz_perturb
-        attrs["zz_numerical"] = res.zz_numerical
+        attrs["g"]      = res.g
+        attrs["omega2"] = res.omega2
+        attrs["alpha1"] = res.alpha1
+        attrs["alpha2"] = res.alpha2
     end
-    println("qq_coupling: g = ", res.g)
-    println("  chi  perturb / numerical = ", res.chi_perturb, " / ", res.chi_numerical)
-    println("  ZZ   perturb / numerical = ", res.zz_perturb, " / ", res.zz_numerical)
+    println("qq_coupling: g = ", res.g, ", ", length(res.delta), " detuning point(s)")
+    println("  Delta range = [", first(res.delta), ", ", last(res.delta), "] GHz")
     println("[done] -> ", outfile)
     return outfile
 end

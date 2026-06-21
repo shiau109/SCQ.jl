@@ -304,6 +304,8 @@ Load an undriven qubit-qubit coupling task. Returns:
 - `qubit1`:   first transmon component (with simParams overlay)
 - `qubit2`:   second transmon component (with simParams overlay)
 - `coupling`: qubit-qubit interaction
+- `sweep`:    optional detuning sweep `(; variable, min, max, length)`, or
+              `nothing` when no `[sweep]` block is present (single nominal point)
 
 No resonator, no drive — this is the static two-transmon Hamiltonian used to
 extract the cross-Kerr (chi) and ZZ shifts. Each qubit is approximated as a
@@ -325,6 +327,14 @@ n_energy_cut = 3
 
 [simParams.qubit2]
 n_energy_cut = 3
+
+# Optional: sweep the qubit-qubit detuning Delta = omega1 - omega2.
+# Omit the whole block for a single nominal operating point.
+[sweep]
+variable = "detuning"
+min = -0.3
+max = 0.3
+length = 7
 ```
 
 ## Example
@@ -367,7 +377,30 @@ function load_qq_coupling_config(device_path::String, task_path::String)
     (coupling.physicsParams !== nothing && hasproperty(coupling.physicsParams, :g)) ||
         error("load_qq_coupling_config: coupling \"$cname\" requires physicsParams.g, missing in $device_path")
 
-    return (; metadata, qubit1, qubit2, coupling)
+    # Optional detuning sweep. Absent => single nominal operating point.
+    sweep = _parse_qq_sweep(task)
+
+    return (; metadata, qubit1, qubit2, coupling, sweep)
+end
+
+# Parse the optional [sweep] block of a qq_coupling task config into
+# (; variable, min, max, length), or `nothing` when absent. The only axis
+# supported is `variable = "detuning"` (Delta = omega1 - omega2); the workflow
+# materializes it with `range(min, max; length)`.
+function _parse_qq_sweep(task::Dict)
+    haskey(task, "sweep") || return nothing
+    s = task["sweep"]
+    variable = get(s, "variable", "detuning")
+    variable == "detuning" ||
+        error("load_qq_coupling_config: [sweep].variable = \"$variable\" unsupported (only \"detuning\")")
+    for key in ("min", "max", "length")
+        haskey(s, key) ||
+            error("load_qq_coupling_config: [sweep] missing required key \"$key\"")
+    end
+    s["length"] isa Integer && s["length"] >= 1 ||
+        error("load_qq_coupling_config: [sweep].length must be an integer >= 1")
+    return (; variable, min = Float64(s["min"]), max = Float64(s["max"]),
+              length = Int(s["length"]))
 end
 
 """
