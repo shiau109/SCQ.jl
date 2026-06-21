@@ -77,10 +77,8 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   │                              each study = run.jl + workflow.jl + export.jl
 │   │                              + example/ (case dir) + a notebook entry.
 │   ├── isolated_q/              ← qubit-only params
-│   │   ├── transmon/           ← charge-basis vs Duffing spectrum
-│   │   ├── ng_sweep/           ← charge dispersion vs n_g
-│   │   ├── jc_ratio/           ← frequency/anharmonicity vs Ej/Ec
-│   │   └── get_ej_ec/          ← device-DESIGN: fit Ej,Ec (no input device cfg; emits one)
+│   │   ├── duffing_to_transmon/ ← Duffing device: Ej/Ec(ng) + Duffing-vs-transmon spectra
+│   │   └── transmon_spectrum/   ← transmon device: eigen-spectrum vs ng or Ej/Ec (+ Duffing overlay)
 │   ├── coupled_qr/             ← qubit+resonator+coupling (undriven)
 │   │   └── qr_coupling/        ← static dispersive spectrum, dressed-state labeling
 │   ├── coupled_qq/             ← two qubits+coupling (undriven)
@@ -361,7 +359,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   every `main()` call:
   ```julia
   julia> import Pkg; Pkg.activate("D:/github/SCQ.jl"); using SCQ
-  julia> include("studies/isolated_q/transmon/run.jl")   # first call compiles
+  julia> include("studies/isolated_q/transmon_spectrum/run.jl")   # first call compiles
   julia> @time main("D:/cases/my_case")   # edit task_config.toml; rerun = instant
   ```
 - **Editing Julia code (Revise)** -- `julia -i dev/repl.jl`, then

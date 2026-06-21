@@ -1,0 +1,10 @@
+# Example transmon device for the isolated_q/transmon_spectrum env-check.
+# Only the [components.qubit1] block is required by this study. Frequencies in GHz.
+
+[components.qubit1]
+type = "transmon"
+
+    [components.qubit1.physicsParams]
+    Ec = 0.2        # Charging energy (GHz)
+    Ej = 20.0       # Josephson energy (GHz)
+    ng = 0.0        # Gate charge (dimensionless)

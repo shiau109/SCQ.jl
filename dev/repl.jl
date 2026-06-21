@@ -4,7 +4,7 @@
 #   julia -i dev/repl.jl
 #
 # Then in the live REPL:
-#   includet("studies/isolated_q/transmon/run.jl")   # `using Revise` makes this hot-reload
+#   includet("studies/isolated_q/transmon_spectrum/run.jl")   # `using Revise` makes this hot-reload
 #   main()                                            # first call compiles
 #   main("D:/cases/my_case")                          # later calls = just the sim
 #

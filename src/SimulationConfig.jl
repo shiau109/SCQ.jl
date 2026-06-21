@@ -5,6 +5,7 @@ using TOML
 export load_device_config, load_eigenstate_config, load_mist_config, load_readout_config
 export load_qr_coupling_config
 export load_qq_coupling_config
+export load_transmon_spectrum_config, load_duffing_to_transmon_config
 export load_coupled_dynamics_config
 export load_parametric_config
 export expand_sweep
@@ -218,8 +219,8 @@ active_component = "qubit1"
 
 ## Example
 ```julia
-cfg = load_eigenstate_config("studies/isolated_q/transmon/example/device_config.toml",
-                             "studies/isolated_q/transmon/example/task_config.toml")
+cfg = load_eigenstate_config("studies/isolated_q/transmon_spectrum/example/device_config.toml",
+                             "studies/isolated_q/transmon_spectrum/example/task_config.toml")
 t_params = TransmonPhyParams(; cfg.component.physicsParams...)
 t_sim    = TransmonSimParams(; cfg.component.simParams...)
 ```
@@ -401,6 +402,137 @@ function _parse_qq_sweep(task::Dict)
         error("load_qq_coupling_config: [sweep].length must be an integer >= 1")
     return (; variable, min = Float64(s["min"]), max = Float64(s["max"]),
               length = Int(s["length"]))
+end
+
+"""
+    load_transmon_spectrum_config(device_path, task_path) → NamedTuple
+
+Load a transmon eigen-spectrum sweep task. Returns:
+- `metadata`:  experiment metadata (or `nothing`)
+- `component`: the targeted transmon component (type, physicsParams, simParams)
+- `sweep`:     spectrum sweep `(; variable, min, max, length)` with
+               `variable in ("ng", "ej_ec_ratio")`, or `nothing` for a single
+               nominal point (the degenerate length-1 case).
+
+The device must supply a transmon component with physicsParams `Ec`, `Ej`, `ng`.
+The workflow sweeps either the gate charge `ng` or the `Ej/Ec` ratio (holding
+`Ec` fixed, `Ej = ratio*Ec`) and returns the eigen-spectrum at each point.
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "transmon_spectrum"
+
+[target]
+active_component = "qubit1"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[sweep]
+variable = "ej_ec_ratio"   # or "ng"
+min = 20.0
+max = 120.0
+length = 51
+```
+"""
+function load_transmon_spectrum_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_transmon_spectrum_config: task config missing [target] section")
+    comp_name = task["target"]["active_component"]
+    component = _attach_sim_params(_require_component(dev, comp_name), task, comp_name)
+
+    component.physicsParams === nothing &&
+        error("load_transmon_spectrum_config: component \"$comp_name\" has no [physicsParams]")
+    for p in (:Ec, :Ej, :ng)
+        hasproperty(component.physicsParams, p) ||
+            error("load_transmon_spectrum_config: component \"$comp_name\" requires physicsParams.$p, missing in $device_path")
+    end
+
+    sweep = _parse_spectrum_sweep(task)
+    return (; metadata, component, sweep)
+end
+
+# Parse the optional [sweep] block of a transmon_spectrum task into
+# (; variable, min, max, length), or `nothing` when absent (single point).
+# Supported axes: "ng" (gate charge) and "ej_ec_ratio" (Ej = ratio*Ec).
+function _parse_spectrum_sweep(task::Dict)
+    haskey(task, "sweep") || return nothing
+    s = task["sweep"]
+    variable = get(s, "variable", "ng")
+    variable in ("ng", "ej_ec_ratio") ||
+        error("load_transmon_spectrum_config: [sweep].variable = \"$variable\" unsupported (only \"ng\" or \"ej_ec_ratio\")")
+    for key in ("min", "max", "length")
+        haskey(s, key) ||
+            error("load_transmon_spectrum_config: [sweep] missing required key \"$key\"")
+    end
+    s["length"] isa Integer && s["length"] >= 1 ||
+        error("load_transmon_spectrum_config: [sweep].length must be an integer >= 1")
+    return (; variable, min = Float64(s["min"]), max = Float64(s["max"]),
+              length = Int(s["length"]))
+end
+
+"""
+    load_duffing_to_transmon_config(device_path, task_path) → NamedTuple
+
+Load a Duffing -> transmon characterization task. Returns:
+- `metadata`:  experiment metadata (or `nothing`)
+- `component`: the targeted Duffing-oscillator component (physicsParams
+               `omega`, `alpha`; simParams `n_charge_cut`, `n_energy_cut`)
+- `ng_length`: number of points on the gate-charge grid `range(0, 0.5; length)`
+               (default 21), read from an optional `[ng_grid].length`.
+
+The device supplies a Duffing oscillator `(omega, alpha)`. The workflow fits the
+exact transmon `(Ej, Ec)` reproducing that `(omega, alpha)` across `ng` in
+`[0, 0.5]` and compares the Duffing-model spectrum to the exact transmon spectrum
+at `ng = 0` and `ng = 0.5`.
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "duffing_to_transmon"
+
+[target]
+active_component = "duffing1"
+
+[simParams.duffing1]
+n_charge_cut = 20
+n_energy_cut = 6
+
+[ng_grid]
+length = 21
+```
+"""
+function load_duffing_to_transmon_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_duffing_to_transmon_config: task config missing [target] section")
+    comp_name = task["target"]["active_component"]
+    component = _attach_sim_params(_require_component(dev, comp_name), task, comp_name)
+
+    component.physicsParams === nothing &&
+        error("load_duffing_to_transmon_config: component \"$comp_name\" has no [physicsParams]")
+    for p in (:omega, :alpha)
+        hasproperty(component.physicsParams, p) ||
+            error("load_duffing_to_transmon_config: component \"$comp_name\" requires physicsParams.$p, missing in $device_path")
+    end
+
+    ng_grid = get(task, "ng_grid", Dict{String,Any}())
+    ng_length = Int(get(ng_grid, "length", 21))
+    ng_length >= 1 ||
+        error("load_duffing_to_transmon_config: [ng_grid].length must be an integer >= 1")
+
+    return (; metadata, component, ng_length)
 end
 
 """

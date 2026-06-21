@@ -26,8 +26,8 @@ that holds two fixed-name configs and receives all outputs:
 Compute, then make figures:
 
 ```bash
-julia studies/isolated_q/transmon/run.jl    <case-dir>   # -> <case-dir>/output/*.h5
-julia studies/isolated_q/transmon/export.jl <case-dir>   # figures from output/
+julia studies/coupled_qq/qq_coupling/run.jl    <case-dir>   # -> <case-dir>/output/*.h5
+julia studies/coupled_qq/qq_coupling/export.jl <case-dir>   # figures from output/
 ```
 
 With no argument, `run.jl` runs the bundled `example/` case directory (the
@@ -42,7 +42,7 @@ parameter scans or debugging keep ONE warm session and call the study's
 
 ```julia
 julia> import Pkg; Pkg.activate("."); using SCQ
-julia> include("studies/isolated_q/transmon/run.jl")   # first call compiles (~8s)
+julia> include("studies/coupled_qq/qq_coupling/run.jl")   # first call compiles (~8s)
 julia> main("path/to/case")     # edit task_config.toml; rerun = milliseconds
 ```
 

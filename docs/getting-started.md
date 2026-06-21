@@ -102,28 +102,24 @@ Run any study's entry with **no argument** and it uses that study's bundled
 `example/` case directory -- a complete, copy-me sample. Try the simplest study:
 
 ```bash
-julia studies/isolated_q/transmon/run.jl       # no arg -> uses example/ case dir
-julia studies/isolated_q/transmon/export.jl
+julia studies/isolated_q/transmon_spectrum/run.jl   # no arg -> uses example/ case dir
 ```
 
 `run.jl` prints something like:
 
 ```
-transmon: omega_q/2pi = 3.447... GHz, alpha/2pi = -0.318... GHz
-[done] -> .../studies/isolated_q/transmon/example/output/results.h5
+transmon_spectrum: 11 points x 5 levels (ej_ec_ratio)
+[done] -> .../studies/isolated_q/transmon_spectrum/example/output/plots/transmon_spectrum.png
 ```
 
-and `export.jl` writes a figure:
-
-```
-[done] -> .../studies/isolated_q/transmon/example/output/plots/transmon_levels_cpb_vs_duffing.png
-```
-
-So a complete run produces `example/output/results.h5` (data) and
-`example/output/plots/*.png` (figures). That is the whole loop.
+The two `isolated_q` studies are small calculations, so they skip raw-data
+saving and write figures straight to `example/output/plots/*.png` -- compute and
+plot in one entry, no separate `export.jl`. Most other studies (Section 6) split
+the two: `run.jl` writes `output/results.h5`, then `export.jl` reads it and
+writes `output/plots/*.png`.
 
 > Note: a fresh `julia run.jl` recompiles the whole stack (QuantumToolbox,
-> CairoMakie, HDF5) before a sub-second simulation runs, so the first call takes
+> CairoMakie) before a sub-second simulation runs, so the first call takes
 > several seconds. Section 8 shows how to avoid paying that on every run.
 
 ---
@@ -137,23 +133,24 @@ To run on your own parameters, build a case directory and point the entry at it:
    copy `devices_config/paper_q1.toml` -> `d:/cases/my_transmon/device_config.toml`.
    (This study reads only the `[components.qubit1]` block; the resonator /
    coupling / drive in the template are ignored. The study's own
-   `studies/isolated_q/transmon/example/device_config.toml` is a trimmed,
+   `studies/isolated_q/transmon_spectrum/example/device_config.toml` is a trimmed,
    guaranteed-matching alternative.)
 3. Copy the study's example task into it as `task_config.toml`:
-   copy `studies/isolated_q/transmon/example/task_config.toml` ->
+   copy `studies/isolated_q/transmon_spectrum/example/task_config.toml` ->
    `d:/cases/my_transmon/task_config.toml`.
 4. Edit the numbers. Make sure `[target].active_component` (in the task) names a
-   `[components.<name>]` that exists in your device file.
-5. Run compute, then figures:
+   `[components.<name>]` that exists in your device file, and pick the `[sweep]`
+   variable (`ng` or `ej_ec_ratio`).
+5. Run it:
 
 ```bash
-julia studies/isolated_q/transmon/run.jl    d:/cases/my_transmon
-julia studies/isolated_q/transmon/export.jl d:/cases/my_transmon
+julia studies/isolated_q/transmon_spectrum/run.jl d:/cases/my_transmon
 ```
 
-Results appear in `d:/cases/my_transmon/output/`. Use the same recipe for any
-study -- only the study path and which templates you copy change (see the
-catalog below).
+Figures appear in `d:/cases/my_transmon/output/plots/`. Use the same recipe for
+any study -- only the study path and which templates you copy change (see the
+catalog below). Studies that write `results.h5` also have an `export.jl` you run
+afterwards (e.g. `coupled_qq/qq_coupling`).
 
 ---
 
@@ -164,10 +161,8 @@ recipe. A *category* groups studies that need the same set of device parameters.
 
 | Study (`studies/...`) | Computes | Task loader | Device template / required params |
 |---|---|---|---|
-| `isolated_q/transmon` | Charge-basis vs Duffing energy levels | `load_eigenstate_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
-| `isolated_q/ng_sweep` | Charge dispersion vs offset charge n_g | `load_eigenstate_config` | qubit `Ec, Ej` |
-| `isolated_q/jc_ratio` | Frequency / anharmonicity vs Ej/Ec | `load_eigenstate_config` | qubit `Ec, Ej` |
-| `isolated_q/get_ej_ec` | **Design tool:** fit `Ej, Ec` to a target f01 + anharmonicity | (task only) | **No device input** -- emits `output/device_config.toml` |
+| `isolated_q/duffing_to_transmon` | Fit `Ej/Ec(ng)` for a Duffing target; Duffing-vs-transmon spectra | `load_duffing_to_transmon_config` | Duffing oscillator `omega, alpha` |
+| `isolated_q/transmon_spectrum` | Eigen-spectrum vs `ng` or `Ej/Ec` (+ Duffing overlay) | `load_transmon_spectrum_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
 | `coupled_qr/qr_coupling` | Static dispersive spectrum, dressed-state labels | `load_qr_coupling_config` | qubit + resonator + coupling (`paper_q1.toml`) |
 | `coupled_qq/qq_coupling` | Static QQ / ZZ coupling, cross-Kerr (chi) | `load_qq_coupling_config` | qubit1 + qubit2 + coupling (`two_transmon.toml`) |
 | `coupled_network/switched_transfer` | Open-system network dynamics, step-switched couplings | `load_coupled_dynamics_config` | qubit+resonator graph (`three_transmon_resonator.toml`) |
@@ -175,12 +170,13 @@ recipe. A *category* groups studies that need the same set of device parameters.
 | `driven_r/readout_pulse_shaping` | Shaped intracavity field (Square/TwoStep/ThreeStep) | `load_readout_config` | resonator + drive + waveguide (`paper_q1.toml`) |
 | `driven_qr/mist` | **MIST two-phase pipeline:** Floquet basis + projection sweep | `load_mist_config` | qubit+resonator+coupling+drive+waveguide (`paper_q1.toml`) |
 
-Two studies are special:
+Two things to note:
 
-- **`isolated_q/get_ej_ec`** is the one study with no input device file. Its case
-  dir holds only `task_config.toml` (the fit targets `f01`, `alpha`, `ng`); the
-  run writes `output/results.h5` **and** a ready-to-use `output/device_config.toml`
-  you can feed to other studies. It is a device-design helper, not a simulation.
+- The two **`isolated_q`** studies are small calculations: they skip raw-data
+  saving and write figures directly (no `results.h5`, no `export.jl`).
+  `duffing_to_transmon` takes a Duffing-oscillator device (`omega, alpha`) and is
+  a characterization helper -- it also reports the fitted `Ej, Ec` at the charge
+  extremes (`ng = 0` and `ng = 0.5`).
 - **`driven_qr/mist`** is a multi-stage pipeline with its own sweep and overwrite
   policy. Read `studies/driven_qr/mist/WORKFLOW.md` before running it; rich task
   examples are in `studies/driven_qr/mist/task_config_example/`.
@@ -230,7 +226,7 @@ session** and call the study's `main(case)`:
 
 ```julia
 julia> import Pkg; Pkg.activate("."); using SCQ
-julia> include("studies/isolated_q/transmon/run.jl")   # first call compiles (~8s)
+julia> include("studies/isolated_q/transmon_spectrum/run.jl")   # first call compiles (~8s)
 julia> main("d:/cases/my_transmon")                    # edit task_config.toml; rerun = instant
 ```
 
@@ -245,17 +241,19 @@ compiles fastest. (Full recipe: `CLAUDE.md` sec. 4.6.)
 ## 9. Inspecting outputs
 
 - **Data:** `<case-dir>/output/*.h5` -- HDF5 with datasets plus scalar attributes
-  (e.g. the transmon run stores `lambda_cpb`/`lambda_DO` datasets and
-  `omega_q`/`alpha`/`n_energy_cut` attributes).
-- **Figures:** `<case-dir>/output/plots/*.png`, written by `export.jl`.
+  (e.g. the `qq_coupling` run stores `delta`/`chi_perturb`/`zz_perturb` datasets
+  and `g`/`omega2`/`alpha1`/`alpha2` attributes). The small `isolated_q` studies
+  skip this and write figures only.
+- **Figures:** `<case-dir>/output/plots/*.png`, written by `export.jl` (or by
+  `run.jl` directly for the `isolated_q` studies).
 
 To peek at raw data in a REPL:
 
 ```julia
 using HDF5
-h5open("d:/cases/my_transmon/output/results.h5", "r") do f
-    println(keys(f))                 # datasets
-    println(read(f["lambda_cpb"]))   # a dataset
+h5open("d:/cases/qq_coupling/output/results.h5", "r") do f
+    println(keys(f))            # datasets
+    println(read(f["delta"]))   # a dataset
 end
 ```
 
@@ -277,8 +275,9 @@ fully reconstructable from its folder alone.
 - **Use a current-format device template.** Templates must use the nested
   `[components.<name>]` + `physicsParams` schema (e.g. `paper_q1.toml`). An older
   flat `[transmon]`-style file will NOT load with the current loaders.
-- **`get_ej_ec` has no device input** -- do not put a `device_config.toml` in its
-  case dir; it produces one.
+- **`duffing_to_transmon` needs a Duffing device** -- its `device_config.toml`
+  holds a `DuffingOscillator` component with `omega, alpha` (not a transmon's
+  `Ec, Ej`); the study fits the equivalent `Ej, Ec` itself.
 - **No emoji** anywhere if you edit repo files (configs, code, notebooks) -- the
   repo enforces plain ASCII (`NOTE:`, `TODO:`, `WARNING:`).
 
