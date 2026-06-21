@@ -1,6 +1,7 @@
 #!/usr/bin/env julia
 # coupled_qq / qq_coupling -- export entry. julia export.jl [<case-dir>]
-# Bar chart comparing perturbative vs numerical chi and ZZ (in MHz).
+# Two panels (chi, ZZ in MHz) vs qubit-qubit detuning Delta: perturbative curve
+# vs numerical. A single nominal point (length-1 sweep) renders as one marker.
 # `plot_results(case)` + script-guard: re-callable in a warm/Revise session.
 
 import Pkg
@@ -11,29 +12,58 @@ function plot_results(case = joinpath(@__DIR__, "example"))
     outfile = joinpath(case, "output", "results.h5")
     isfile(outfile) || error("missing results (run run.jl first): $outfile")
 
-    chi_num, chi_p, zz_p, zz_num, g = h5open(outfile, "r") do f
-        read(f["chi_numerical"]),
-        read(HDF5.attributes(f)["chi_perturb"]),
-        read(HDF5.attributes(f)["zz_perturb"]),
-        read(HDF5.attributes(f)["zz_numerical"]),
+    delta, chi_p, zz_p, chi1_num, zz_num, g = h5open(outfile, "r") do f
+        read(f["delta"]),
+        read(f["chi_perturb"]),
+        read(f["zz_perturb"]),
+        read(f["chi1_numerical"]),
+        read(f["zz_numerical"]),
         read(HDF5.attributes(f)["g"])
     end
 
     MHz = 1e3   # GHz -> MHz for readability
-    perturb   = [chi_p, zz_p] .* MHz
-    numerical = [chi_num[1], zz_num] .* MHz
+    dM  = delta .* MHz
 
-    println("qq_coupling summary (g = $g GHz):")
-    println("  chi:  perturb = $(perturb[1]) MHz   numerical = $(numerical[1]) MHz")
-    println("  ZZ:   perturb = $(perturb[2]) MHz   numerical = $(numerical[2]) MHz")
+    println("qq_coupling summary (g = $g GHz, $(length(delta)) point(s)):")
+    if length(delta) == 1
+        println("  Delta = $(delta[1]) GHz")
+        println("  chi:  perturb = $(chi_p[1]*MHz) MHz   numerical = $(chi1_num[1]*MHz) MHz")
+        println("  ZZ:   perturb = $(zz_p[1]*MHz) MHz   numerical = $(zz_num[1]*MHz) MHz")
+    else
+        println("  Delta in [$(first(delta)), $(last(delta))] GHz")
+    end
 
-    fig = Figure(size = (560, 420))
-    ax  = Axis(fig[1, 1]; ylabel = "shift (MHz)",
-               title = "QQ coupling: perturbative vs numerical",
-               xticks = ([1, 2], ["chi", "ZZ"]))
-    barplot!(ax, [0.8, 1.8], perturb;   width = 0.35, color = :steelblue, label = "perturbative")
-    barplot!(ax, [1.2, 2.2], numerical; width = 0.35, color = :crimson,   label = "numerical")
-    axislegend(ax; position = :rt)
+    # Robust y-limits from the numerical curve: the perturbative formula diverges
+    # near Delta = 0, alpha2, -alpha1, so it must not set the scale.
+    function ylims_from(num)
+        finite = filter(isfinite, num) .* MHz
+        isempty(finite) && return nothing
+        lo, hi = minimum(finite), maximum(finite)
+        pad = max(0.1 * (hi - lo), 1.0)
+        return (lo - pad, hi + pad)
+    end
+
+    single = length(delta) == 1
+    plotpts!(ax, x, y; kw...) = single ? scatter!(ax, x, y; kw...) : lines!(ax, x, y; kw...)
+
+    fig = Figure(size = (920, 420))
+
+    ax_chi = Axis(fig[1, 1]; xlabel = "detuning Delta = w1 - w2 (MHz)",
+                  ylabel = "chi (MHz)", title = "cross-Kerr chi")
+    plotpts!(ax_chi, dM, chi_p .* MHz;   color = :steelblue, label = "perturbative")
+    plotpts!(ax_chi, dM, chi1_num .* MHz; color = :crimson,  label = "numerical (q1)")
+    let yl = ylims_from(chi1_num); yl === nothing || ylims!(ax_chi, yl...) end
+    axislegend(ax_chi; position = :rt)
+
+    ax_zz = Axis(fig[1, 2]; xlabel = "detuning Delta = w1 - w2 (MHz)",
+                 ylabel = "ZZ (MHz)", title = "ZZ shift")
+    plotpts!(ax_zz, dM, zz_p .* MHz;  color = :steelblue, label = "perturbative")
+    plotpts!(ax_zz, dM, zz_num .* MHz; color = :crimson,  label = "numerical")
+    let yl = ylims_from(zz_num); yl === nothing || ylims!(ax_zz, yl...) end
+    axislegend(ax_zz; position = :rt)
+
+    Label(fig[0, :], "QQ coupling vs detuning (g = $(g*MHz) MHz)";
+          fontsize = 16, font = :bold)
 
     outdir = joinpath(case, "output", "plots"); mkpath(outdir)
     outfig = joinpath(outdir, "qq_coupling.png")

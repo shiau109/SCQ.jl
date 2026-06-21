@@ -12,3 +12,14 @@ n_energy_cut = 3   # Duffing levels (small for the env check; raise for real run
 
 [simParams.qubit2]
 n_energy_cut = 3
+
+# Sweep the qubit-qubit detuning Delta = omega1 - omega2 (GHz). qubit2 stays
+# fixed; omega1 = omega2 + Delta. Omit this block for a single nominal point.
+# NOTE: this tiny range straddles resonances (Delta ~ 0, alpha2, -alpha1) where
+# the perturbative chi/ZZ formulas diverge; real runs should use a wider range
+# that avoids the exact singular detunings. See workflow.jl.
+[sweep]
+variable = "detuning"
+min = -0.3
+max = 0.3
+length = 7
