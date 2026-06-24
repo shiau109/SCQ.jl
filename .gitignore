@@ -29,3 +29,6 @@ studies/**/output/
 # Ignore OS generated files
 .DS_Store
 Thumbs.db
+
+# Claude Code: personal/local settings stay local
+.claude/settings.local.json
