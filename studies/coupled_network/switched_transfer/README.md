@@ -4,9 +4,9 @@ Open-system dynamics of a small qubit+resonator network with **step-switched
 exchange couplings**. Prepare a qubit in |e>, switch the couplings on/off as box
 pulses (a transfer protocol), and watch the excitation move through the graph.
 
-Example device: three 2-level qubits + one resonator, star-coupled at q2
-(q1-q2, q2-q3, q2-r2). Sequentially switching q1-q2 then q2-q3 transfers the
-excitation q1 -> q2 -> q3; `export.jl` plots the population of every element
+Example device: three 2-level qubits + one resonator, star-coupled at qe
+(q1-qe, qe-q3, qe-re). Sequentially switching q1-qe then qe-q3 transfers the
+excitation q1 -> qe -> q3; `export.jl` plots the population of every element
 (qubit P_e solid, resonator photon number dashed) with the switch windows shaded.
 
 Category `coupled_network`: open-system dynamics of an arbitrary qubit+resonator
