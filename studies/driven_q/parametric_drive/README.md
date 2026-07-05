@@ -31,7 +31,7 @@ driving_frequency : (driving_frequency,)  Hz            # angular sweep / 2pi * 
 driving_time      : (driving_time,)       ns
 ```
 
-The Python side (repo `SCqubit-analysis-tool`, env with `scqat`) then runs the
+The Python side (repo `scqat`, env with `scqat`) then runs the
 **same** estimator used on hardware -- no sim-specific code path:
 
 ```bash
