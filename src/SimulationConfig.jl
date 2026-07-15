@@ -7,7 +7,9 @@ export load_qr_coupling_config
 export load_qq_coupling_config
 export load_transmon_spectrum_config, load_duffing_to_transmon_config
 export load_coupled_dynamics_config
+export load_tuned_dynamics_config
 export load_parametric_config
+export load_parametric_2q1c_config
 export expand_sweep
 export print_device_config, list_configs
 
@@ -219,8 +221,8 @@ active_component = "qubit1"
 
 ## Example
 ```julia
-cfg = load_eigenstate_config("studies/isolated_q/transmon_spectrum/example/device_config.toml",
-                             "studies/isolated_q/transmon_spectrum/example/task_config.toml")
+cfg = load_eigenstate_config("studies/transmon_spectrum/example/device_config.toml",
+                             "studies/transmon_spectrum/example/task_config.toml")
 t_params = TransmonPhyParams(; cfg.component.physicsParams...)
 t_sim    = TransmonSimParams(; cfg.component.simParams...)
 ```
@@ -272,8 +274,8 @@ dim = 20
 
 ## Example
 ```julia
-cfg = load_qr_coupling_config("studies/coupled_qr/qr_coupling/example/device_config.toml",
-                              "studies/coupled_qr/qr_coupling/example/task_config.toml")
+cfg = load_qr_coupling_config("studies/qr_coupling/example/device_config.toml",
+                              "studies/qr_coupling/example/task_config.toml")
 t_params = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim    = TransmonSimParams(; cfg.qubit.simParams...)
 res      = ResonatorPhyParams(; cfg.resonator.physicsParams...)
@@ -340,8 +342,8 @@ length = 7
 
 ## Example
 ```julia
-cfg = load_qq_coupling_config("studies/coupled_qq/qq_coupling/example/device_config.toml",
-                              "studies/coupled_qq/qq_coupling/example/task_config.toml")
+cfg = load_qq_coupling_config("studies/qq_coupling/example/device_config.toml",
+                              "studies/qq_coupling/example/task_config.toml")
 omega1, alpha1 = transmon_approx(cfg.qubit1.physicsParams.Ej, cfg.qubit1.physicsParams.Ec)
 g = cfg.coupling.physicsParams.g
 ```
@@ -540,7 +542,7 @@ end
 
 Load an open-system coupled-network dynamics task: an arbitrary set of qubits +
 one resonator, with a schedule of (step-switched) exchange couplings. Used by the
-`coupled_network` studies (e.g. switched state transfer). Returns:
+network-dynamics studies (e.g. `switched_transfer`). Returns:
 
 - `metadata`  : `[metadata]` block or `nothing`
 - `qubits`    : ordered `Vector` of `(name::Symbol, comp)` (simParams overlaid)
@@ -645,6 +647,183 @@ function load_coupled_dynamics_config(device_path::String, task_path::String)
     initial = (; excited)
 
     return (; metadata, qubits, resonator, couplings, schedule, time, initial)
+end
+
+"""
+    load_tuned_dynamics_config(device_path, task_path) → NamedTuple
+
+Load an open-system tuned-frequency dynamics task: an arbitrary set of qubits +
+one resonator, with CONSTANT (always-on) exchange couplings and a TIME-DEPENDENT
+per-qubit eigenfrequency schedule. The inverse of `load_coupled_dynamics_config`
+(constant frequencies + switched couplings). Used by `tuned_transfer`. Returns:
+
+- `metadata`  : `[metadata]` block or `nothing`
+- `qubits`    : ordered `Vector` of `(name::Symbol, comp)` (simParams overlaid)
+- `resonator` : `(name::Symbol, comp)` (simParams overlaid)
+- `couplings` : `Vector` of `(name::Symbol, entry)` for every device interaction
+                whose BOTH `target_1`/`target_2` are selected elements (the
+                constant coupling backbone; `entry.physicsParams.g`)
+- `frequency` : `(mode::String, step, sine)` where `mode` is `"step"` or `"sine"`;
+                the active field is a `Vector`, the other is `nothing`:
+                - `step` : `(qubit::Symbol, t_on, t_off, omega)` piecewise-constant windows
+                - `sine` : `(qubit::Symbol, A, omega_m, phi)` sinusoidal modulation
+- `time`      : `(t_end, dt)` simulation time grid
+- `initial`   : `(excited::Vector{String},)` qubit names prepared in |e>
+
+Physics convention: frequencies/rates are angular (rad/ns), times in ns (no
+auto-2pi conversion) — so `omega`, `A`, `omega_m`, and each coupling `g` are all
+angular. Qubits are 2-level; the resonator uses `dim` from `[simParams]`.
+
+## Task TOML format
+```toml
+[target]
+qubits    = ["q1", "qe", "q3"]
+resonator = "re"
+
+[simParams.re]
+dim = 4
+
+[initial]
+excited = ["q1"]
+
+[time]
+t_end = 30.0
+dt    = 0.05
+
+[frequency]
+mode = "step"                 # "step" | "sine"
+
+[[frequency.step]]            # mode = "step": piecewise-constant windows
+qubit = "q1"
+t_on  = 0.0
+t_off = 12.5
+omega = 31.415927            # tune q1 into resonance with hub qe
+
+# [[frequency.sine]]         # mode = "sine": omega(t) = omega0 + A cos(omega_m t + phi)
+# qubit   = "q1"
+# A       = 11.309734
+# omega_m = 6.283185
+# phi     = 0.0
+```
+"""
+function load_tuned_dynamics_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_tuned_dynamics_config: task config missing [target] section")
+    tgt = task["target"]
+    haskey(tgt, "qubits")    || error("load_tuned_dynamics_config: [target] missing 'qubits'")
+    haskey(tgt, "resonator") || error("load_tuned_dynamics_config: [target] missing 'resonator'")
+    qnames = String.(tgt["qubits"])
+    rname  = String(tgt["resonator"])
+
+    qubits = [(; name = Symbol(q),
+                 comp = _attach_sim_params(_require_component(dev, q), task, q))
+              for q in qnames]
+    resonator = (; name = Symbol(rname),
+                   comp = _attach_sim_params(_require_component(dev, rname), task, rname))
+
+    # --- constant coupling backbone: every two-target interaction among the
+    #     selected elements (the two-target guard skips single-target waveguide
+    #     / drive entries). `type` is not consulted (mirrors switched_transfer). ---
+    elem_names = Set(Symbol.([qnames; rname]))
+    couplings = NamedTuple[]
+    if dev.interactions !== nothing
+        for cname in keys(dev.interactions)
+            e = dev.interactions[cname]
+            (hasproperty(e, :target_1) && hasproperty(e, :target_2)) || continue
+            (Symbol(e.target_1) in elem_names && Symbol(e.target_2) in elem_names) || continue
+            push!(couplings, (; name = cname, entry = e))
+        end
+    end
+    isempty(couplings) &&
+        error("load_tuned_dynamics_config: no couplings found among selected elements " *
+              "$(sort(collect(elem_names))) in $device_path")
+
+    # --- frequency schedule ---
+    haskey(task, "frequency") ||
+        error("load_tuned_dynamics_config: missing [frequency] section")
+    fsec = task["frequency"]
+    mode = String(get(fsec, "mode", ""))
+    mode in ("step", "sine") ||
+        error("load_tuned_dynamics_config: [frequency].mode must be \"step\" or \"sine\"; got \"$mode\"")
+
+    qset = Set(Symbol.(qnames))
+    step = nothing
+    sine = nothing
+    if mode == "step"
+        haskey(fsec, "step") ||
+            error("load_tuned_dynamics_config: [frequency].mode = \"step\" requires [[frequency.step]] entries")
+        raw = fsec["step"]
+        raw isa AbstractVector ||
+            error("load_tuned_dynamics_config: [frequency.step] must be an array of tables ([[frequency.step]])")
+        isempty(raw) && error("load_tuned_dynamics_config: [[frequency.step]] is empty")
+        step = NamedTuple[]
+        for (i, s) in enumerate(raw)
+            for k in ("qubit", "t_on", "t_off", "omega")
+                haskey(s, k) || error("load_tuned_dynamics_config: [[frequency.step]] entry $i missing \"$k\"")
+            end
+            q = Symbol(s["qubit"])
+            q in qset ||
+                error("load_tuned_dynamics_config: [[frequency.step]] entry $i qubit \"$(s["qubit"])\" is not in [target].qubits")
+            ton = Float64(s["t_on"]); toff = Float64(s["t_off"])
+            ton < toff ||
+                error("load_tuned_dynamics_config: [[frequency.step]] entry $i requires t_on < t_off (got $ton, $toff)")
+            push!(step, (; qubit = q, t_on = ton, t_off = toff, omega = Float64(s["omega"])))
+        end
+        # per-qubit windows must not overlap (the build closure is first-match-wins)
+        for q in qset
+            wins = sort([w for w in step if w.qubit == q]; by = w -> w.t_on)
+            for i in 2:length(wins)
+                wins[i - 1].t_off <= wins[i].t_on ||
+                    error("load_tuned_dynamics_config: overlapping [[frequency.step]] windows for qubit " *
+                          "\"$q\" ([$(wins[i-1].t_on), $(wins[i-1].t_off)) and [$(wins[i].t_on), $(wins[i].t_off)))")
+            end
+        end
+    else # sine
+        haskey(fsec, "sine") ||
+            error("load_tuned_dynamics_config: [frequency].mode = \"sine\" requires [[frequency.sine]] entries")
+        raw = fsec["sine"]
+        raw isa AbstractVector ||
+            error("load_tuned_dynamics_config: [frequency.sine] must be an array of tables ([[frequency.sine]])")
+        isempty(raw) && error("load_tuned_dynamics_config: [[frequency.sine]] is empty")
+        sine = NamedTuple[]
+        for (i, s) in enumerate(raw)
+            for k in ("qubit", "A", "omega_m")
+                haskey(s, k) || error("load_tuned_dynamics_config: [[frequency.sine]] entry $i missing \"$k\"")
+            end
+            q = Symbol(s["qubit"])
+            q in qset ||
+                error("load_tuned_dynamics_config: [[frequency.sine]] entry $i qubit \"$(s["qubit"])\" is not in [target].qubits")
+            push!(sine, (; qubit = q, A = Float64(s["A"]), omega_m = Float64(s["omega_m"]),
+                           phi = Float64(get(s, "phi", 0.0))))
+        end
+    end
+    frequency = (; mode, step, sine)
+
+    # --- validation (clear errors, not bare KeyErrors) ---
+    for q in qubits
+        (q.comp.physicsParams !== nothing && hasproperty(q.comp.physicsParams, :omega)) ||
+            error("load_tuned_dynamics_config: qubit \"$(q.name)\" requires physicsParams.omega, missing in $device_path")
+    end
+    (resonator.comp.physicsParams !== nothing && hasproperty(resonator.comp.physicsParams, :omega)) ||
+        error("load_tuned_dynamics_config: resonator \"$(resonator.name)\" requires physicsParams.omega, missing in $device_path")
+    for c in couplings
+        (c.entry.physicsParams !== nothing && hasproperty(c.entry.physicsParams, :g)) ||
+            error("load_tuned_dynamics_config: coupling \"$(c.name)\" requires physicsParams.g, missing in $device_path")
+    end
+
+    haskey(task, "time") || error("load_tuned_dynamics_config: missing [time] section")
+    tm = task["time"]
+    time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
+
+    excited = haskey(task, "initial") ? String.(get(task["initial"], "excited", String[])) : String[]
+    initial = (; excited)
+
+    return (; metadata, qubits, resonator, couplings, frequency, time, initial)
 end
 
 """
@@ -1263,6 +1442,193 @@ function load_parametric_config(device_path::String, task_path::String)
     output = haskey(task, "output") ? _dict_to_namedtuple(task["output"]) : nothing
 
     return (; metadata, qubit, resonator, coupling, flux, modulation, decay, time, sim_mode, use_dressed_initial_state, use_dressed_e_ops, sweep, output)
+end
+
+"""
+    load_parametric_2q1c_config(device_path, task_path) → NamedTuple
+
+Load a parametric 2-qubit + 1-coupler (2Q1C) transfer task: two data qubits and
+one tunable coupler, all Duffing oscillators, with exchange couplings q1-c,
+q2-c, q1-q2 and a parametrically modulated coupler frequency. Returns:
+
+- `metadata` : `[metadata]` block or `nothing`
+- `q1`, `q2`, `c` : elements, each `(; name, omega, alpha, gamma, dim, comp)`
+  (GHz; `gamma` defaults to 0.0; `dim` from `[simParams.<name>].dim`, default 3)
+- `g_q1c`, `g_q2c`, `g_q1q2` : coupling prefactors `g_const` (the study builds
+  `g(t) = g_const * sqrt(omega_a * omega_b(t))` in GHz)
+- `modulation` : mode `"ideal"` → `(; mode, A_m, omega_m, phi)`;
+  mode `"flux"`  → `(; mode, DC_flux, A_flux, omega_flux, phi_flux, d, Ec, Ej)`
+  (`Ec`/`Ej` copied from the coupler's physicsParams)
+- `time`    : `(t_end, dt)` in ns
+- `initial` : `(; levels)` — per-element Fock levels in tensor order (q1, q2, c)
+- `sweep`   : `(; param, start, stop, num_points)` or `nothing`;
+  `param` in `"omega_m"` | `"A_m"` (ideal mode) | `"omega_flux"` (flux mode)
+- `dims`    : `(q1, q2, c)` truncations
+
+Task TOML format:
+```toml
+[target]
+qubit1_name   = "q1"
+qubit2_name   = "q2"
+coupler_name  = "coupler"
+coupling_q1c  = "q1_c"
+coupling_q2c  = "q2_c"
+coupling_q1q2 = "q1_q2"
+
+[simParams.q1]
+dim = 3
+
+[modulation]                 # mode "ideal" (default)
+mode    = "ideal"
+A_m     = 0.08               # GHz
+omega_m = 0.0976             # GHz
+phi     = 0.0                # rad
+# mode "flux" instead needs: DC_flux, A_flux, omega_flux (GHz), phi_flux, d,
+# and the coupler component must carry physicsParams.Ec + .Ej.
+
+[initial]
+levels = [1, 0, 0]           # (q1, q2, coupler)
+
+[time]
+t_end = 400.0                # ns
+dt    = 0.4                  # ns
+
+[sweep]                      # optional; absent -> single run
+param      = "omega_m"       # "omega_m" | "A_m" | "omega_flux"
+start      = 0.090
+stop       = 0.106
+num_points = 17
+```
+
+Device TOML requirements: three components of `type = "DuffingOscillator"`
+with `physicsParams.omega` + `.alpha` (GHz; `gamma` optional, default 0), the
+coupler additionally `Ec` + `Ej` when `mode = "flux"`; three interactions of
+`type = "exchange_coupling"` carrying `physicsParams.g_const` (NOT `g` — this
+study never constructs `ExchangeCouplingPhyParams`).
+
+Units: the TOML stores plain GHz / ns; the study workflow applies the single
+factor of 2pi when assembling H(t) and c_ops (CONVENTIONS.md rule 3).
+"""
+function load_parametric_2q1c_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_parametric_2q1c_config: task config missing [target] section")
+    tgt = task["target"]
+    for key in ("qubit1_name", "qubit2_name", "coupler_name",
+                "coupling_q1c", "coupling_q2c", "coupling_q1q2")
+        haskey(tgt, key) ||
+            error("load_parametric_2q1c_config: [target] missing required key \"$key\"")
+    end
+
+    # Components: 3-level Duffing elements (omega, alpha required; gamma optional).
+    function _element(role, name)
+        comp = _attach_sim_params(_require_component(dev, name), task, name)
+        comp.physicsParams === nothing &&
+            error("load_parametric_2q1c_config: component \"$name\" ($role) has no [physicsParams]")
+        for p in (:omega, :alpha)
+            hasproperty(comp.physicsParams, p) ||
+                error("load_parametric_2q1c_config: component \"$name\" ($role) requires physicsParams.$p, missing in $device_path")
+        end
+        gamma = hasproperty(comp.physicsParams, :gamma) ? Float64(comp.physicsParams.gamma) : 0.0
+        dim   = comp.simParams === nothing ? 3 : Int(get(comp.simParams, :dim, 3))
+        return (; name = Symbol(name), omega = Float64(comp.physicsParams.omega),
+                  alpha = Float64(comp.physicsParams.alpha), gamma, dim, comp)
+    end
+    q1 = _element("qubit1",  String(tgt["qubit1_name"]))
+    q2 = _element("qubit2",  String(tgt["qubit2_name"]))
+    c  = _element("coupler", String(tgt["coupler_name"]))
+
+    # Couplings: this study reads g_const, never constructs ExchangeCouplingPhyParams.
+    function _g_const(key)
+        cname = String(tgt[key])
+        entry = _require_interaction(dev, cname)
+        (entry.physicsParams !== nothing && hasproperty(entry.physicsParams, :g_const)) ||
+            error("load_parametric_2q1c_config: coupling \"$cname\" requires physicsParams.g_const " *
+                  "(prefactor of g(t) = g_const*sqrt(omega_a*omega_b); this study does not read " *
+                  "physicsParams.g), missing in $device_path")
+        return Float64(entry.physicsParams.g_const)
+    end
+    g_q1c  = _g_const("coupling_q1c")
+    g_q2c  = _g_const("coupling_q2c")
+    g_q1q2 = _g_const("coupling_q1q2")
+
+    # [modulation] (required): mode "ideal" (default) | "flux".
+    haskey(task, "modulation") ||
+        error("load_parametric_2q1c_config: missing required [modulation] section")
+    md   = task["modulation"]
+    mode = String(get(md, "mode", "ideal"))
+    mode in ("ideal", "flux") ||
+        error("load_parametric_2q1c_config: [modulation].mode must be \"ideal\" or \"flux\"; got \"$mode\"")
+    modulation = if mode == "ideal"
+        for key in ("A_m", "omega_m")
+            haskey(md, key) ||
+                error("load_parametric_2q1c_config: [modulation] (mode=\"ideal\") missing required key \"$key\"")
+        end
+        (; mode, A_m = Float64(md["A_m"]), omega_m = Float64(md["omega_m"]),
+           phi = Float64(get(md, "phi", 0.0)))
+    else
+        for key in ("DC_flux", "A_flux", "omega_flux")
+            haskey(md, key) ||
+                error("load_parametric_2q1c_config: [modulation] (mode=\"flux\") missing required key \"$key\"")
+        end
+        for p in (:Ec, :Ej)
+            hasproperty(c.comp.physicsParams, p) ||
+                error("load_parametric_2q1c_config: [modulation] mode=\"flux\" requires coupler \"$(c.name)\" physicsParams.$p, missing in $device_path")
+        end
+        (; mode, DC_flux = Float64(md["DC_flux"]), A_flux = Float64(md["A_flux"]),
+           omega_flux = Float64(md["omega_flux"]), phi_flux = Float64(get(md, "phi_flux", 0.0)),
+           d = Float64(get(md, "d", 0.0)),
+           Ec = Float64(c.comp.physicsParams.Ec), Ej = Float64(c.comp.physicsParams.Ej))
+    end
+
+    # [time] (required).
+    haskey(task, "time") || error("load_parametric_2q1c_config: missing [time] section")
+    tm = task["time"]
+    for key in ("t_end", "dt")
+        haskey(tm, key) || error("load_parametric_2q1c_config: [time] missing required key \"$key\"")
+    end
+    time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
+
+    # [initial] (optional): Fock levels in tensor order (q1, q2, c); default [1, 0, 0].
+    levels = haskey(task, "initial") ? Int.(get(task["initial"], "levels", [1, 0, 0])) : [1, 0, 0]
+    length(levels) == 3 ||
+        error("load_parametric_2q1c_config: [initial].levels must have exactly 3 entries (q1, q2, coupler)")
+    for (lv, el) in zip(levels, (q1, q2, c))
+        0 <= lv < el.dim ||
+            error("load_parametric_2q1c_config: [initial].levels value $lv out of range for \"$(el.name)\" (dim $(el.dim))")
+    end
+    initial = (; levels)
+
+    # [sweep] (optional): 1-D parametric dialect, cross-validated against the mode.
+    sweep = if haskey(task, "sweep")
+        sw = task["sweep"]
+        for key in ("param", "start", "stop", "num_points")
+            haskey(sw, key) || error("load_parametric_2q1c_config: [sweep] missing required key \"$key\"")
+        end
+        param = String(sw["param"])
+        param in ("omega_m", "A_m", "omega_flux") ||
+            error("load_parametric_2q1c_config: [sweep].param must be \"omega_m\" | \"A_m\" (ideal mode) | \"omega_flux\" (flux mode); got \"$param\"")
+        if param == "omega_flux"
+            mode == "flux" ||
+                error("load_parametric_2q1c_config: [sweep].param \"omega_flux\" requires [modulation].mode = \"flux\"")
+        else
+            mode == "ideal" ||
+                error("load_parametric_2q1c_config: [sweep].param \"$param\" requires [modulation].mode = \"ideal\"")
+        end
+        (sw["num_points"] isa Integer && sw["num_points"] >= 1) ||
+            error("load_parametric_2q1c_config: [sweep].num_points must be an integer >= 1")
+        (; param, start = Float64(sw["start"]), stop = Float64(sw["stop"]),
+           num_points = Int(sw["num_points"]))
+    else
+        nothing
+    end
+
+    dims = (q1 = q1.dim, q2 = q2.dim, c = c.dim)
+    return (; metadata, q1, q2, c, g_q1c, g_q2c, g_q1q2, modulation, time, initial, sweep, dims)
 end
 
 end # module SimulationConfig

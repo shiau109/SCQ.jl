@@ -1,5 +1,5 @@
 # Three 2-level qubits (q1, q2, q3) + one resonator (r2), star-coupled at q2.
-# Used by studies/coupled_network/switched_transfer (open-system, switched couplings).
+# Used by studies/switched_transfer (open-system, switched couplings).
 # Topology:  q1 - q2 - q3,  with q2 - r2.  No direct q1-q3 / q1-r2 / q3-r2.
 # Units: angular GHz (rad/ns); decay rates angular (rad/ns); times (in task) ns.
 # Qubits at the same frequency (resonant exchange -> clean swaps); r2 detuned.

@@ -72,33 +72,28 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   ├── flux_transmon.toml
 │   └── README.md
 │
-├── studies/                     ← Topical simulation studies (see CONVENTIONS.md)
-│   │                              category = same required device-parameter set;
-│   │                              each study = run.jl + workflow.jl + export.jl
-│   │                              + example/ (case dir) + a notebook entry.
-│   ├── isolated_q/              ← qubit-only params
-│   │   ├── duffing_to_transmon/ ← Duffing device: Ej/Ec(ng) + Duffing-vs-transmon spectra
-│   │   └── transmon_spectrum/   ← transmon device: eigen-spectrum vs ng or Ej/Ec (+ Duffing overlay)
-│   ├── coupled_qr/             ← qubit+resonator+coupling (undriven)
-│   │   └── qr_coupling/        ← static dispersive spectrum, dressed-state labeling
-│   ├── coupled_qq/             ← two qubits+coupling (undriven)
-│   │   └── qq_coupling/        ← static QQ/ZZ coupling, cross-Kerr (chi) + ZZ
-│   ├── coupled_network/        ← arbitrary qubit+resonator graph, open-system dynamics
-│   │   └── switched_transfer/  ← step-switched exchange couplings, excitation transfer
-│   ├── driven_q/               ← flux-driven qubit + resonator
-│   │   └── parametric_drive/   ← parametric (flux-modulation) sim + sweep
-│   ├── driven_r/               ← driven resonator (readout)
-│   │   └── readout_pulse_shaping/ ← shaped intracavity field (Square/TwoStep/ThreeStep)
-│   └── driven_qr/              ← qubit+resonator+coupling+drive+waveguide
-│       └── mist/               ← MIST pipeline (reference study; has WORKFLOW.md)
+├── studies/                     ← Topical simulation studies (see CONVENTIONS.md;
+│   │                              index: studies/README.md — what each study
+│   │                              computes + its required device-parameter set)
+│   ├── README.md                ← study index
+│   ├── duffing_to_transmon/     ← Ej/Ec(ng) fit + Duffing-vs-transmon spectra (Duffing omega, alpha)
+│   ├── transmon_spectrum/       ← eigen-spectrum vs ng or Ej/Ec + Duffing overlay (transmon Ec, Ej, ng)
+│   ├── qr_coupling/             ← static dispersive spectrum, dressed-state labeling (qubit+resonator+coupling, undriven)
+│   ├── qq_coupling/             ← static QQ/ZZ coupling, cross-Kerr (chi) + ZZ (two qubits+exchange coupling, undriven)
+│   ├── switched_transfer/       ← step-switched couplings, excitation transfer (qubit/resonator network, open-system)
+│   ├── parametric_drive/        ← parametric (flux-modulation) sim + sweep (flux-driven qubit+resonator)
+│   ├── parametric_2Q1C/         ← two data qubits + tunable coupler, parametric-modulation transfer (Duffing q1+q2+coupler, g_const exchange couplings)
+│   ├── readout_pulse_shaping/   ← shaped intracavity field Square/TwoStep/ThreeStep (driven resonator+waveguide)
+│   └── mist/                    ← MIST pipeline (reference study; WORKFLOW.md + task_config_example/)
 │
 ├── data/                        ← Precomputed sweep results (.h5)
 └── tmp/                         ← Temporary/scratch files (IGNORE)
 ```
-Each study folder: `run.jl` (case-dir compute -> `output/`), `export.jl`
-(figures from `output/`), `workflow.jl` (compute module on `using SCQ`),
-`example/` (bundled env-check case dir: `device_config.toml` + `task_config.toml`),
-a README, and the original notebook as the interactive entry.
+Each study folder: `run.jl` (case-dir compute -> `output/results.h5`),
+`export.jl` (figures from `output/`), `workflow.jl` (compute module on
+`using SCQ`), `example/` (bundled env-check case dir: `device_config.toml` +
+`task_config.toml`), and `README.md` (states the study's required
+device-parameter set). A notebook is an optional interactive twin.
 
 > **Note:** The `tmp/` folder contains temporary scratch files. Ignore all files in `tmp/` — do not read, modify, or reference them.
 
@@ -215,9 +210,9 @@ file provided, for backward compatibility).
 
 **MIST tasks** use a unified config (`load_mist_config`) covering the two-phase
 pipeline — Floquet basis (`[floquet]`) + projection sweep (`[pulse]`, `[time]`,
-`[sweep]`). See `studies/driven_qr/mist/WORKFLOW.md` for the authoritative
+`[sweep]`). See `studies/mist/WORKFLOW.md` for the authoritative
 description. Canonical example:
-`studies/driven_qr/mist/task_config_example/paper_q1_v2_example.toml`.
+`studies/mist/task_config_example/paper_q1_v2_example.toml`.
 ```toml
 [metadata]
 experiment_name = "paper_q1_three_step_v2_example"
@@ -308,9 +303,11 @@ task TOML has no `[readout]` section, both `cfg.pulse` and `cfg.readout` are
   - `load_qr_coupling_config(device_path, task_path)` — undriven qubit-resonator coupling (qubit, resonator, coupling); no drive/waveguide
   - `load_qq_coupling_config(device_path, task_path)` — undriven qubit-qubit coupling (qubit1, qubit2, coupling); no resonator/drive
   - `load_coupled_dynamics_config(device_path, task_path)` — open-system network dynamics (qubits, resonator, couplings, schedule of switched box couplings, time, initial)
+  - `load_tuned_dynamics_config(device_path, task_path)` — open-system network dynamics with constant couplings + time-dependent qubit eigenfrequencies (qubits, resonator, couplings, frequency schedule (step|sine), time, initial); inverse of `load_coupled_dynamics_config`
   - `load_mist_config(device_path, task_path)` — unified MIST loader (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
   - `load_readout_config(device_path, task_path)` — readout pulse-shaping loader (resonator, drive, waveguide, pulse?, readout?)
   - `load_parametric_config(device_path, task_path)` — parametric / flux-modulation task
+  - `load_parametric_2q1c_config(device_path, task_path)` — two data qubits + tunable coupler parametric-modulation task (ideal sine or flux pipeline); plain-GHz TOML, the single 2pi is applied by the study workflow
 - Helpers: `expand_sweep(sweep)` materializes a sweep NamedTuple into points; `print_device_config(cfg)`, `list_configs(dir)`.
 - Each returns a NamedTuple. No unit conversion. Optional sections are `nothing` when absent.
 
@@ -329,7 +326,7 @@ t_sim    = TransmonSimParams(; cfg.component.simParams...)
 
 ```julia
 cfg = load_mist_config(joinpath(ROOT, "devices_config", "paper_q1.toml"),
-                       joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"))
+                       joinpath(ROOT, "studies", "mist", "task_config_example", "paper_q1_v2_example.toml"))
 t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
 t_sim     = TransmonSimParams(; cfg.qubit.simParams...)
 res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
@@ -359,7 +356,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   every `main()` call:
   ```julia
   julia> import Pkg; Pkg.activate("D:/github/SCQ.jl"); using SCQ
-  julia> include("studies/isolated_q/transmon_spectrum/run.jl")   # first call compiles
+  julia> include("studies/transmon_spectrum/run.jl")   # first call compiles
   julia> @time main("D:/cases/my_case")   # edit task_config.toml; rerun = instant
   ```
 - **Editing Julia code (Revise)** -- `julia -i dev/repl.jl`, then
@@ -396,7 +393,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   resonator-like, but truncated to 2 levels. `omega` is the qubit frequency,
   `gamma` the T1 (energy-relaxation) loss rate. dim is intentionally absent (a
   qubit is definitionally 2-level), so consumers always build it at dim 2 — e.g.
-  `coupled_network/switched_transfer`.
+  `switched_transfer`.
 
 ### `composite/TransmonResonator.jl`
 - **Struct:** `TransmonResonatorPhyParams` (g, X_eff) — composite component describing the transmon–resonator link. `X_eff` is the effective dispersive shift χ (GHz), used by readout routines to obtain conditional |g⟩/|e⟩ responses by shifting the drive frequency by ∓X_eff.
@@ -461,9 +458,11 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   - `load_qr_coupling_config(device, task)` → undriven qubit-resonator coupling (qubit, resonator, coupling)
   - `load_qq_coupling_config(device, task)` → undriven qubit-qubit coupling (qubit1, qubit2, coupling)
   - `load_coupled_dynamics_config(device, task)` → open-system network dynamics (qubits, resonator, couplings, schedule, time, initial)
+  - `load_tuned_dynamics_config(device, task)` → open-system network dynamics: constant couplings + time-dependent qubit eigenfrequencies (qubits, resonator, couplings, frequency (step|sine), time, initial)
   - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
   - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars). The `[readout]` section is **optional**: when absent, both `pulse` and `readout` are `nothing`.
   - `load_parametric_config(device, task)` → parametric / flux-modulation task config
+  - `load_parametric_2q1c_config(device, task)` → parametric 2-qubit + 1-coupler transfer task (Duffing q1/q2/coupler, g_const exchange couplings, ideal-sine or flux coupler modulation, optional omega_m / A_m / omega_flux sweep)
   - `expand_sweep(sweep)` — materialize a `cfg.sweep` NamedTuple into explicit points
   - `print_device_config(cfg)` — pretty-print device config
   - `list_configs(dir)` — list `.toml` files
@@ -488,7 +487,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving, MISTSemiclassical,
               #            MISTStorage, MISTOrchestrator, Floquet, SimulationConfig
   cfg = load_mist_config(joinpath(ROOT, "devices_config", "paper_q1.toml"),
-                         joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"))
+                         joinpath(ROOT, "studies", "mist", "task_config_example", "paper_q1_v2_example.toml"))
   print_device_config(load_device_config(joinpath(ROOT, "devices_config", "paper_q1.toml")))
   t_params  = TransmonPhyParams(; cfg.qubit.physicsParams...)
   res       = ResonatorPhyParams(; cfg.resonator.physicsParams...)
@@ -499,7 +498,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   cfg.sweep.mode            # "grid" or "list"
   # The MIST WORKFLOW (run_mist_task etc.) is NOT in the package; it lives in the
   # study folder. Load it locally, then run:
-  #   include("studies/driven_qr/mist/workflow.jl"); using .MISTOrchestrator
+  #   include("studies/mist/workflow.jl"); using .MISTOrchestrator
   #   run_mist_task(cfg; data_root, device_name, task_name, verbose=true)
   ```
 - **Readout pulse-shaping usage:**
@@ -522,10 +521,10 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   `write_meta`, `overwrite_preflight!`, `inspect_artifact`.
 - The `params_hash` lives as an HDF5 attribute (not in the filename) so filenames stay stable.
 
-### `studies/driven_qr/mist/workflow.jl` (module `MISTOrchestrator`) — STUDY WORKFLOW, not in the package
+### `studies/mist/workflow.jl` (module `MISTOrchestrator`) — STUDY WORKFLOW, not in the package
 - Lives in the MIST study folder, not `src/` (CONVENTIONS.md promotion rule). Built on `using SCQ`;
   loaded by the study entry via `include("workflow.jl"); using .MISTOrchestrator`.
-- Drives the two-phase MIST pipeline (see `studies/driven_qr/mist/WORKFLOW.md` for the full spec).
+- Drives the two-phase MIST pipeline (see `studies/mist/WORKFLOW.md` for the full spec).
 - **Phases:** `compute_floquet_basis(cfg; …)` (Stage A: per-`n_g` Floquet
   eigenvalues + tracked modes → `floquet.h5`) and `run_projection_sweep(cfg; …)`
   (Stage B: per-point `evolution.h5`, `populations.h5`, grid `summary.h5`).

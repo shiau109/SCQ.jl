@@ -1,5 +1,5 @@
 # Two capacitively-coupled fixed-frequency transmons (qubit1 + qubit2 + q1_q2 coupling).
-# Used by studies/coupled_qq/qq_coupling (static QQ / ZZ coupling, undriven).
+# Used by studies/qq_coupling (static QQ / ZZ coupling, undriven).
 # Ec/Ej chosen so transmon_approx(Ej, Ec) gives omega ~ [4.5, 3.5] GHz, alpha ~ [-0.19, -0.17] GHz.
 [components.qubit1]
 type = "transmon"

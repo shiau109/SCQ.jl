@@ -20,7 +20,7 @@ It has two layers:
 
 - **`src/` -- the `SCQ` package (library).** Reusable primitives: component
   parameter structs, solvers, the TOML config loader, storage helpers. Stable.
-- **`studies/<category>/<study>/` -- assembled workflows.** Each study wires
+- **`studies/<study>/` -- assembled workflows.** Each study wires
   library primitives into one specific simulation and exposes a thin entry you
   run. This is what you, as an operator, drive.
 
@@ -102,21 +102,21 @@ Run any study's entry with **no argument** and it uses that study's bundled
 `example/` case directory -- a complete, copy-me sample. Try the simplest study:
 
 ```bash
-julia studies/isolated_q/transmon_spectrum/run.jl   # no arg -> uses example/ case dir
+julia studies/transmon_spectrum/run.jl      # no arg -> uses example/ case dir
+julia studies/transmon_spectrum/export.jl   # figures from the results
 ```
 
 `run.jl` prints something like:
 
 ```
 transmon_spectrum: 11 points x 5 levels (ej_ec_ratio)
-[done] -> .../studies/isolated_q/transmon_spectrum/example/output/plots/transmon_spectrum.png
+[done] -> .../studies/transmon_spectrum/example/output/results.h5
 ```
 
-The two `isolated_q` studies are small calculations, so they skip raw-data
-saving and write figures straight to `example/output/plots/*.png` -- compute and
-plot in one entry, no separate `export.jl`. Most other studies (Section 6) split
-the two: `run.jl` writes `output/results.h5`, then `export.jl` reads it and
-writes `output/plots/*.png`.
+and `export.jl` then reads those results and writes
+`example/output/plots/transmon_spectrum.png`. Every study follows this split:
+`run.jl` writes `output/results.h5` (compute), `export.jl` reads it and writes
+`output/plots/*.png` (figures).
 
 > Note: a fresh `julia run.jl` recompiles the whole stack (QuantumToolbox,
 > CairoMakie) before a sub-second simulation runs, so the first call takes
@@ -133,53 +133,53 @@ To run on your own parameters, build a case directory and point the entry at it:
    copy `devices_config/paper_q1.toml` -> `d:/cases/my_transmon/device_config.toml`.
    (This study reads only the `[components.qubit1]` block; the resonator /
    coupling / drive in the template are ignored. The study's own
-   `studies/isolated_q/transmon_spectrum/example/device_config.toml` is a trimmed,
+   `studies/transmon_spectrum/example/device_config.toml` is a trimmed,
    guaranteed-matching alternative.)
 3. Copy the study's example task into it as `task_config.toml`:
-   copy `studies/isolated_q/transmon_spectrum/example/task_config.toml` ->
+   copy `studies/transmon_spectrum/example/task_config.toml` ->
    `d:/cases/my_transmon/task_config.toml`.
 4. Edit the numbers. Make sure `[target].active_component` (in the task) names a
    `[components.<name>]` that exists in your device file, and pick the `[sweep]`
    variable (`ng` or `ej_ec_ratio`).
-5. Run it:
+5. Run it (compute, then figures):
 
 ```bash
-julia studies/isolated_q/transmon_spectrum/run.jl d:/cases/my_transmon
+julia studies/transmon_spectrum/run.jl    d:/cases/my_transmon
+julia studies/transmon_spectrum/export.jl d:/cases/my_transmon
 ```
 
-Figures appear in `d:/cases/my_transmon/output/plots/`. Use the same recipe for
-any study -- only the study path and which templates you copy change (see the
-catalog below). Studies that write `results.h5` also have an `export.jl` you run
-afterwards (e.g. `coupled_qq/qq_coupling`).
+Results land in `d:/cases/my_transmon/output/results.h5`, figures in
+`d:/cases/my_transmon/output/plots/`. Use the same recipe for any study -- only
+the study path and which templates you copy change (see the catalog below).
 
 ---
 
 ## 6. The study catalog
 
-All studies live under `studies/<category>/<study>/` and follow Section 5's
-recipe. A *category* groups studies that need the same set of device parameters.
+All studies live under `studies/<study>/` and follow Section 5's recipe. The
+set of device parameters each study requires (its former category) is listed
+below and in the `studies/README.md` index.
 
 | Study (`studies/...`) | Computes | Task loader | Device template / required params |
 |---|---|---|---|
-| `isolated_q/duffing_to_transmon` | Fit `Ej/Ec(ng)` for a Duffing target; Duffing-vs-transmon spectra | `load_duffing_to_transmon_config` | Duffing oscillator `omega, alpha` |
-| `isolated_q/transmon_spectrum` | Eigen-spectrum vs `ng` or `Ej/Ec` (+ Duffing overlay) | `load_transmon_spectrum_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
-| `coupled_qr/qr_coupling` | Static dispersive spectrum, dressed-state labels | `load_qr_coupling_config` | qubit + resonator + coupling (`paper_q1.toml`) |
-| `coupled_qq/qq_coupling` | Static QQ / ZZ coupling, cross-Kerr (chi) | `load_qq_coupling_config` | qubit1 + qubit2 + coupling (`two_transmon.toml`) |
-| `coupled_network/switched_transfer` | Open-system network dynamics, step-switched couplings | `load_coupled_dynamics_config` | qubit+resonator graph (`three_transmon_resonator.toml`) |
-| `driven_q/parametric_drive` | Parametric (flux-modulation) drive + sweep | `load_parametric_config` | flux-tunable qubit (+res+coupling) (`flux_transmon.toml`) |
-| `driven_r/readout_pulse_shaping` | Shaped intracavity field (Square/TwoStep/ThreeStep) | `load_readout_config` | resonator + drive + waveguide (`paper_q1.toml`) |
-| `driven_qr/mist` | **MIST two-phase pipeline:** Floquet basis + projection sweep | `load_mist_config` | qubit+resonator+coupling+drive+waveguide (`paper_q1.toml`) |
+| `duffing_to_transmon` | Fit `Ej/Ec(ng)` for a Duffing target; Duffing-vs-transmon spectra | `load_duffing_to_transmon_config` | Duffing oscillator `omega, alpha` |
+| `transmon_spectrum` | Eigen-spectrum vs `ng` or `Ej/Ec` (+ Duffing overlay) | `load_transmon_spectrum_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
+| `qr_coupling` | Static dispersive spectrum, dressed-state labels | `load_qr_coupling_config` | qubit + resonator + coupling (`paper_q1.toml`) |
+| `qq_coupling` | Static QQ / ZZ coupling, cross-Kerr (chi) | `load_qq_coupling_config` | qubit1 + qubit2 + coupling (`two_transmon.toml`) |
+| `switched_transfer` | Open-system network dynamics, step-switched couplings | `load_coupled_dynamics_config` | qubit+resonator graph (`three_transmon_resonator.toml`) |
+| `parametric_drive` | Parametric (flux-modulation) drive + sweep | `load_parametric_config` | flux-tunable qubit (+res+coupling) (`flux_transmon.toml`) |
+| `parametric_2Q1C` | Parametric 2-qubit transfer via a modulated tunable coupler | `load_parametric_2q1c_config` | 2 Duffing qubits + coupler + 3 exchange couplings (`two_qubit_one_coupler.toml`) |
+| `readout_pulse_shaping` | Shaped intracavity field (Square/TwoStep/ThreeStep) | `load_readout_config` | resonator + drive + waveguide (`paper_q1.toml`) |
+| `mist` | **MIST two-phase pipeline:** Floquet basis + projection sweep | `load_mist_config` | qubit+resonator+coupling+drive+waveguide (`paper_q1.toml`) |
 
 Two things to note:
 
-- The two **`isolated_q`** studies are small calculations: they skip raw-data
-  saving and write figures directly (no `results.h5`, no `export.jl`).
-  `duffing_to_transmon` takes a Duffing-oscillator device (`omega, alpha`) and is
-  a characterization helper -- it also reports the fitted `Ej, Ec` at the charge
-  extremes (`ng = 0` and `ng = 0.5`).
-- **`driven_qr/mist`** is a multi-stage pipeline with its own sweep and overwrite
-  policy. Read `studies/driven_qr/mist/WORKFLOW.md` before running it; rich task
-  examples are in `studies/driven_qr/mist/task_config_example/`.
+- **`duffing_to_transmon`** takes a Duffing-oscillator device (`omega, alpha`)
+  and is a characterization helper -- it also reports the fitted `Ej, Ec` at the
+  charge extremes (`ng = 0` and `ng = 0.5`).
+- **`mist`** is a multi-stage pipeline with its own sweep and overwrite
+  policy. Read `studies/mist/WORKFLOW.md` before running it; rich task
+  examples are in `studies/mist/task_config_example/`.
 
 ---
 
@@ -212,7 +212,7 @@ What you typically change:
 - **`[target]` names**: keep them in sync with the device file.
 
 For a rich, fully-featured task config, read
-`studies/driven_qr/mist/task_config_example/paper_q1_v2_example.toml` (Floquet
+`studies/mist/task_config_example/paper_q1_v2_example.toml` (Floquet
 stage + pulse envelope + sweep). The device + task format is documented in
 `devices_config/README.md`.
 
@@ -226,7 +226,7 @@ session** and call the study's `main(case)`:
 
 ```julia
 julia> import Pkg; Pkg.activate("."); using SCQ
-julia> include("studies/isolated_q/transmon_spectrum/run.jl")   # first call compiles (~8s)
+julia> include("studies/transmon_spectrum/run.jl")   # first call compiles (~8s)
 julia> main("d:/cases/my_transmon")                    # edit task_config.toml; rerun = instant
 ```
 
@@ -242,10 +242,8 @@ compiles fastest. (Full recipe: `CLAUDE.md` sec. 4.6.)
 
 - **Data:** `<case-dir>/output/*.h5` -- HDF5 with datasets plus scalar attributes
   (e.g. the `qq_coupling` run stores `delta`/`chi_perturb`/`zz_perturb` datasets
-  and `g`/`omega2`/`alpha1`/`alpha2` attributes). The small `isolated_q` studies
-  skip this and write figures only.
-- **Figures:** `<case-dir>/output/plots/*.png`, written by `export.jl` (or by
-  `run.jl` directly for the `isolated_q` studies).
+  and `g`/`omega2`/`alpha1`/`alpha2` attributes).
+- **Figures:** `<case-dir>/output/plots/*.png`, written by `export.jl`.
 
 To peek at raw data in a REPL:
 
@@ -285,10 +283,11 @@ fully reconstructable from its folder alone.
 
 ## 11. Where to go next
 
-- **Interactive exploration:** each study has a `.ipynb` notebook twin (same
-  `using SCQ`) for poking at parameters and making publication figures.
+- **Interactive exploration:** most studies have a `.ipynb` notebook twin (same
+  `using SCQ`) for poking at parameters and making publication figures; the
+  notebook is optional (the two single-qubit studies are script-only).
 - **The library API** (build your own simulations from `Transmon`, `Resonator`,
   solvers, ...): `CLAUDE.md` Module Summary (sec. 5) and `devices_config/README.md`.
 - **The rules behind the layout** (library vs studies, the case-dir model,
   compute-vs-export split): `CONVENTIONS.md`.
-- **The MIST pipeline** in depth: `studies/driven_qr/mist/WORKFLOW.md`.
+- **The MIST pipeline** in depth: `studies/mist/WORKFLOW.md`.

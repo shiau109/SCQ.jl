@@ -36,7 +36,7 @@ include("simulations/QR_coupling/Semiclassical.jl"); @reexport using .MISTSemicl
 include("simulations/QR_coupling/MISTStorage.jl");   @reexport using .MISTStorage
 
 # NOTE: the MIST orchestration workflow (run_mist_task etc.) lives in the study
-# folder (studies/driven_qr/mist/workflow.jl), not here. Per CONVENTIONS.md,
+# folder (studies/mist/workflow.jl), not here. Per CONVENTIONS.md,
 # study workflows are promoted into src/ only once mature and reused by 2+
 # studies. The package provides the primitives it is built on (above).
 

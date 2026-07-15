@@ -13,8 +13,10 @@ study catalog.
 
 ## Running a study
 
-Each study under `studies/<category>/<study>/` is driven by a **case directory**
-that holds two fixed-name configs and receives all outputs:
+Each study under `studies/<study>/` is driven by a **case directory**
+that holds two fixed-name configs and receives all outputs. The study index
+(what each computes, which device parameters it needs) is
+[studies/README.md](studies/README.md).
 
 ```
 <case-dir>/
@@ -26,8 +28,8 @@ that holds two fixed-name configs and receives all outputs:
 Compute, then make figures:
 
 ```bash
-julia studies/coupled_qq/qq_coupling/run.jl    <case-dir>   # -> <case-dir>/output/*.h5
-julia studies/coupled_qq/qq_coupling/export.jl <case-dir>   # figures from output/
+julia studies/qq_coupling/run.jl    <case-dir>   # -> <case-dir>/output/*.h5
+julia studies/qq_coupling/export.jl <case-dir>   # figures from output/
 ```
 
 With no argument, `run.jl` runs the bundled `example/` case directory (the
@@ -42,7 +44,7 @@ parameter scans or debugging keep ONE warm session and call the study's
 
 ```julia
 julia> import Pkg; Pkg.activate("."); using SCQ
-julia> include("studies/coupled_qq/qq_coupling/run.jl")   # first call compiles (~8s)
+julia> include("studies/qq_coupling/run.jl")   # first call compiles (~8s)
 julia> main("path/to/case")     # edit task_config.toml; rerun = milliseconds
 ```
 

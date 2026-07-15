@@ -1,0 +1,25 @@
+# Example device for qq_coupling env-check (copy of devices_config/two_transmon.toml).
+# Ec/Ej chosen so transmon_approx(Ej, Ec) gives omega ~ [4.5, 3.5] GHz, alpha ~ [-0.19, -0.17] GHz.
+[components.qubit1]
+type = "transmon"
+
+    [components.qubit1.physicsParams]
+    Ec = 0.19
+    Ej = 14.4711
+    ng = 0.0
+
+[components.qubit2]
+type = "transmon"
+
+    [components.qubit2.physicsParams]
+    Ec = 0.17
+    Ej = 9.9036
+    ng = 0.0
+
+[interactions.q1_q2_coupling]
+type = "exchange_coupling"
+target_1 = "qubit1"
+target_2 = "qubit2"
+
+    [interactions.q1_q2_coupling.physicsParams]
+    g = 0.06

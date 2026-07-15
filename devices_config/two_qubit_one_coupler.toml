@@ -1,0 +1,59 @@
+# Two data qubits + one tunable coupler (3-level Duffing each), for the
+# parametric_2Q1C study (q1-c, q2-c, q1-q2 exchange couplings).
+# UNITS: plain GHz (NOT angular rad/ns). The study workflow applies the single
+# factor of 2*pi in code when assembling H(t) and c_ops (CONVENTIONS.md rule 3).
+# Couplings: g(t) = g_const * sqrt(omega_a * omega_b(t)) in GHz. The TOML stores
+# the dimensionless prefactor under physicsParams.g_const (NOT g).
+
+[components.q1]
+type = "DuffingOscillator"
+
+    [components.q1.physicsParams]
+    omega = 4.799    # 0-1 transition frequency (GHz)
+    alpha = -0.191   # anharmonicity (GHz, negative)
+    gamma = 0.0      # T1 rate (GHz); all zero -> closed system (sesolve)
+
+[components.q2]
+type = "DuffingOscillator"
+
+    [components.q2.physicsParams]
+    omega = 4.9
+    alpha = -0.2
+    gamma = 0.0
+
+[components.coupler]
+type = "DuffingOscillator"
+
+    [components.coupler.physicsParams]
+    omega = 4.5      # static (parking) frequency omega_c0 (GHz)
+    alpha = -0.2
+    gamma = 0.0
+    # Ec / Ej are read ONLY when task [modulation].mode = "flux" (the
+    # flux -> Ej_eff -> transmon_approx pipeline). At zero flux they reproduce
+    # omega = sqrt(8*Ej*Ec) - Ec = 4.5 GHz.
+    Ec = 0.2
+    Ej = 13.806
+
+[interactions.q1_c]
+type = "exchange_coupling"
+target_1 = "q1"
+target_2 = "coupler"
+
+    [interactions.q1_c.physicsParams]
+    g_const = 0.014      # g = 0.014*sqrt(4.799*4.5) ~ 0.065 GHz at parking
+
+[interactions.q2_c]
+type = "exchange_coupling"
+target_1 = "q2"
+target_2 = "coupler"
+
+    [interactions.q2_c.physicsParams]
+    g_const = 0.014      # g ~ 0.066 GHz at parking
+
+[interactions.q1_q2]
+type = "exchange_coupling"
+target_1 = "q1"
+target_2 = "q2"
+
+    [interactions.q1_q2.physicsParams]
+    g_const = -0.0005    # static direct coupling, g ~ -0.0024 GHz

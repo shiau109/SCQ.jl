@@ -1,0 +1,41 @@
+# tuned_transfer env-check task (step mode).
+# Loader: SimulationConfig.load_tuned_dynamics_config.
+# Couplings are constant; move the excitation q1 -> qe -> q3 by stepping each
+# spoke's eigenfrequency onto the fixed hub qe (2*pi*5.0) for one full swap
+# window (pi/(2g) = 12.5 ns), then parking it back (detuned) to freeze it.
+[metadata]
+experiment_name = "tuned_q1_to_q3_transfer"
+
+[target]
+qubits    = ["q1", "qe", "q3"]
+resonator = "re"
+
+# Qubit dim is forced to 2 by the qubit component (QubitPhyParams); only the
+# resonator Fock truncation is read.
+[simParams.re]
+dim = 4              # small Fock truncation for the env check
+
+[initial]
+excited = ["q1"]
+
+[time]
+t_end = 30.0        # 2 windows of 12.5 ns + a short hold
+dt    = 0.05        # output grid (mesolve integrates adaptively)
+
+[frequency]
+mode = "step"        # "step" | "sine"
+
+# Step q1 onto the hub for a full q1 -> qe swap, then park it (back at its idle
+# frequency, detuned) so it is frozen during the second window.
+[[frequency.step]]
+qubit = "q1"
+t_on  = 0.0
+t_off = 12.5         # pi/(2g) with g = 2*pi*0.02
+omega = 31.415927    # 2*pi*5.0 (hub qe frequency)
+
+# Step q3 onto the hub for the qe -> q3 swap.
+[[frequency.step]]
+qubit = "q3"
+t_on  = 12.5
+t_off = 25.0
+omega = 31.415927    # 2*pi*5.0

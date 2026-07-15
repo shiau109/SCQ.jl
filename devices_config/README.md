@@ -21,6 +21,7 @@ cutoffs.
 - `paper_q1.toml` — Paper Q1 transmon + readout resonator + waveguide + drive.
 - `two_transmon.toml` — Two coupled transmons (qubit1 + qubit2 + q1_q2 exchange coupling), for QQ/ZZ coupling studies.
 - `three_transmon_resonator.toml` — Three 2-level qubits + one resonator, star-coupled at q2 (q1-q2, q2-q3 exchange; q2-r2 coupling), for coupled-network dynamics.
+- `two_qubit_one_coupler.toml` — Two data qubits + one tunable coupler (3-level Duffing each; q1-c, q2-c, q1-q2 exchange with `g_const`), for the `parametric_2Q1C` study. Plain GHz (the study applies 2pi in code).
 
 ## Device TOML Layout
 
@@ -78,6 +79,11 @@ descriptive metadata — only `print_device_config` reads it directly.)
 | `[interactions.*]` | `exchange_coupling` | `ExchangeCouplingPhyParams` (transverse / XY exchange, `g`; qubit-qubit links) |
 | `[interactions.*]` | `waveguide` | `ResonatorWaveguidePhyParams` |
 | `[drives.*]`       | `driving`   | `DrivingPhyParams` |
+| `[components.*]`   | `DuffingOscillator` | consumed as raw `physicsParams` (`omega`, `alpha`; used by `duffing_to_transmon`, `parametric_2Q1C`) |
+
+NOTE: the `parametric_2Q1C` study reads `physicsParams.g_const` (dimensionless
+prefactor of `g(t) = g_const*sqrt(omega_a*omega_b)`) on its `exchange_coupling`
+interactions instead of `g`; it never constructs `ExchangeCouplingPhyParams`.
 
 ## Task TOML Layout (excerpt)
 
@@ -103,7 +109,7 @@ reference       = "adiabatic"    # "adiabatic" | "bare"
 charge_amp_step = 0.0628
 
 # ... [pulse] (optional), [time], [sweep], etc. See
-# studies/driven_qr/mist/task_config_example/paper_q1_v2_example.toml
+# studies/mist/task_config_example/paper_q1_v2_example.toml
 ```
 
 `[simParams.<component_name>]` blocks are overlaid onto the matching device
@@ -121,7 +127,7 @@ using SCQ   # re-exports Transmon, Resonator, TransmonResonator, Driving, Simula
 
 cfg = load_mist_config(
     joinpath(ROOT, "devices_config", "paper_q1.toml"),
-    joinpath(ROOT, "studies", "driven_qr", "mist", "task_config_example", "paper_q1_v2_example.toml"),
+    joinpath(ROOT, "studies", "mist", "task_config_example", "paper_q1_v2_example.toml"),
 )
 
 t_params = TransmonPhyParams(;          cfg.qubit.physicsParams...)

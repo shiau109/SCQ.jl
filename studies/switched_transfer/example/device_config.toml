@@ -1,0 +1,56 @@
+# Example device for switched_transfer env-check
+# (copy of devices_config/three_transmon_resonator.toml).
+# Star topology: q1 - qe - q3, qe - re.  Units: angular GHz (rad/ns).
+[components.q1]
+type = "qubit"
+
+    [components.q1.physicsParams]
+    omega = 25.132741    # 2*pi*4.0 GHz
+    gamma = 0.000628     # 2*pi*0.0001 (T1 rate)
+
+[components.qe]
+type = "qubit"
+
+    [components.qe.physicsParams]
+    omega = 25.132741
+    gamma = 0.000628
+
+[components.q3]
+type = "qubit"
+
+    [components.q3.physicsParams]
+    omega = 25.132741
+    gamma = 0.000628
+
+[components.re]
+type = "resonator"
+
+    [components.re.physicsParams]
+    omega   = 37.699112  # 2*pi*6.0 GHz (detuned from the qubits)
+    kappa_i = 0.006283   # 2*pi*0.001
+
+[interactions.q1_qe]
+type = "exchange_coupling"
+target_1 = "q1"
+target_2 = "qe"
+
+    [interactions.q1_qe.physicsParams]
+    g = 0.125664         # 2*pi*0.02 GHz -> resonant swap in pi/(2g) ~ 12.5 ns
+
+[interactions.qe_q3]
+type = "exchange_coupling"
+target_1 = "qe"
+target_2 = "q3"
+
+    [interactions.qe_q3.physicsParams]
+    g = 0.125664
+
+# Qubit-resonator coupling stays type "coupling" (transmon-resonator); only the
+# qubit-qubit exchange links above are "exchange_coupling".
+[interactions.qe_re]
+type = "coupling"
+target_1 = "qe"
+target_2 = "re"
+
+    [interactions.qe_re.physicsParams]
+    g = 0.125664

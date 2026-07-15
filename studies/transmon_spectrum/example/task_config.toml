@@ -1,0 +1,20 @@
+# transmon_spectrum task.
+# Loader: SimulationConfig.load_transmon_spectrum_config.
+[metadata]
+experiment_name = "transmon_spectrum"
+
+[target]
+# Must match a [components.<name>] in device_config.toml.
+active_component = "qubit1"
+
+# Hilbert-space truncations (kept small for the env-check).
+[simParams.qubit1]
+n_charge_cut = 20   # charge basis: -N .. +N
+n_energy_cut = 5    # levels to keep / plot
+
+# Sweep variable: "ej_ec_ratio" (Ej = ratio * Ec, Ec held fixed) or "ng".
+[sweep]
+variable = "ej_ec_ratio"
+min = 20.0
+max = 120.0
+length = 11

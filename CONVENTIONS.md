@@ -2,7 +2,7 @@
 
 How code and simulations are organized in this repository. Read alongside
 `.github/copilot-instructions.md` (project context) and
-`studies/driven_qr/mist/WORKFLOW.md` (the MIST pipeline, the reference
+`studies/mist/WORKFLOW.md` (the MIST pipeline, the reference
 implementation of these conventions).
 
 These conventions govern the `studies/` layer. They are the target design;
@@ -18,7 +18,7 @@ reverse):
 - **`src/` (the `SCQ` package) = reusable primitives.** Components, solvers
   (`Floquet`, `Semiclassical`), config parsing (`SimulationConfig`), storage
   helpers (`MISTStorage`). General, stable, and what another user builds on.
-- **`studies/<category>/<study>/` = an assembled workflow + a thin entry.**
+- **`studies/<study>/` = an assembled workflow + a thin entry.**
   The "powerful" pipeline that wires `src/` primitives into one specific
   simulation. Workflow code lives in the study, not in `src/`.
 
@@ -34,22 +34,24 @@ A **study = one entry + one task config + one device config.** The entry need
 not be a notebook; a `.jl` script is preferred for reproducible/headless runs,
 a notebook for interactive exploration. Both just `using SCQ`.
 
-A **category** groups studies that require the same **set of necessary device
-parameters** -- their shared device-facing interface (e.g. "needs qubit
-`Ec, Ej, ng`" vs "needs qubit + resonator + coupling + drive"). It is defined by
-*which parameters a study extracts*, NOT by which device file it runs against: a
-study uses only part of a device config, and two studies in the same category
-extract the same subset (so they can run against any device that supplies it).
-Categories group by this required-parameter schema, not by shared code; there is
-no category-level code.
+Each study **declares its required device-parameter set** -- its device-facing
+interface (e.g. "needs qubit `Ec, Ej, ng`" vs "needs qubit + resonator +
+coupling + drive"). It is defined by *which parameters a study extracts*, NOT
+by which device file it runs against: a study uses only part of a device
+config, so it can run against any device that supplies its set. Formerly this
+set was a category directory level (`studies/<category>/<study>/`); it is now
+documentation only -- a column in the `studies/README.md` index and a line in
+each study's README. There is no category-level code.
 
 ### Study folder anatomy
 
 ```
-studies/<category>/<study>/
+studies/<study>/
 ├── run.jl          # entry: takes ONE path (a case directory); easy to call
 ├── workflow.jl     # compute pipeline, built from `using SCQ` (stable)
 ├── export.jl       # data/figure export -- the "parser" (volatile, see sec. 5)
+├── README.md       # what it computes + required device-parameter set + knobs
+├── <study>.ipynb   # OPTIONAL interactive twin of run/export
 └── example/        # tracked sample case directory (env-check / template)
     ├── device_config.toml
     └── task_config.toml
@@ -95,8 +97,9 @@ how reuse (Rule 2 below) and per-run provenance coexist.
 
 1. **One device + one task config per study.**
 2. **The device config is a reusable building block.** A study extracts only the
-   parameters it needs; that required-parameter set is what defines its category
-   (sec. 2). The loader MUST validate a device against it and raise a clear,
+   parameters it needs; that required-parameter set is declared in the study
+   README and the `studies/README.md` index (sec. 2). The loader MUST validate
+   a device against it and raise a clear,
    specific error when a required parameter is absent (e.g.
    `"study X requires [components.qubit1].Ej, missing in <device>"`),
    never a bare `KeyError`.
@@ -120,7 +123,7 @@ Every study has two parts that talk only through files on disk:
   figures / derived data. Export and figure formats change often; isolating this
   part means that churn never destabilizes compute or `src/`.
 
-`studies/driven_qr/mist/run.jl` (compute) vs `export.jl` (export) -- and their
+`studies/mist/run.jl` (compute) vs `export.jl` (export) -- and their
 interactive twins `run_mist.ipynb` / `plot_mist.ipynb` -- are the reference
 example of this split.
 

@@ -1,0 +1,10 @@
+# Example Duffing-oscillator device for the duffing_to_transmon env-check.
+# Only the [components.duffing1] block is required by this study. Frequencies in GHz.
+
+[components.duffing1]
+type = "DuffingOscillator"
+
+    [components.duffing1.physicsParams]
+    omega = 4.0     # qubit 0-1 frequency (GHz)
+    alpha = -0.3    # anharmonicity (GHz, negative); Ej/Ec ~ 25, moderate transmon
+                    # so the ng=0 vs ng=0.5 split and Duffing deviation are visible

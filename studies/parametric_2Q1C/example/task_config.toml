@@ -1,0 +1,52 @@
+# parametric_2Q1C env-check task. Loader: SimulationConfig.load_parametric_2q1c_config.
+# Ideal-mode single run (no [sweep]) -- fast headless smoke test (seconds).
+# UNITS: plain GHz / ns; the workflow applies the single factor of 2*pi in code.
+
+[metadata]
+experiment_name = "parametric_2q1c_transfer"
+
+[target]
+qubit1_name   = "q1"
+qubit2_name   = "q2"
+coupler_name  = "coupler"
+coupling_q1c  = "q1_c"
+coupling_q2c  = "q2_c"
+coupling_q1q2 = "q1_q2"
+
+# Per-element truncation (3-level Duffing). 3 is the default; kept explicit.
+[simParams.q1]
+dim = 3
+[simParams.q2]
+dim = 3
+[simParams.coupler]
+dim = 3
+
+[modulation]
+mode    = "ideal"    # "ideal" | "flux"
+A_m     = 0.08       # coupler frequency-modulation amplitude (GHz)
+omega_m = 0.0976     # modulation frequency (GHz). Bare q1-q2 splitting is 0.101;
+                     # the coupler Lamb shifts (q1 +14.2 MHz, q2 +10.8 MHz) pull
+                     # the dressed sideband to ~0.0976. Sweep 0.090-0.106 to pin it.
+phi     = 0.0        # modulation phase (rad)
+
+# --- flux-mode alternative (needs coupler Ec/Ej in the device file) ---
+# [modulation]
+# mode       = "flux"
+# DC_flux    = 0.15    # parking bias (Phi/Phi_0); parked omega_c drops to ~4.24 GHz
+# A_flux     = 0.02    # AC flux amplitude -> frequency excursion ~0.07 GHz at this bias
+# omega_flux = 0.0976  # flux-modulation frequency (GHz)
+# phi_flux   = 0.0
+# d          = 0.0     # SQUID asymmetry
+
+[initial]
+levels = [1, 0, 0]   # (q1, q2, coupler): q1 excited
+
+[time]
+t_end = 400.0        # ns; ~1.3 parametric swap cycles at these settings
+dt    = 0.4          # output grid (the solver integrates adaptively)
+
+# [sweep]            # optional; absent -> single run
+# param      = "omega_m"   # "omega_m" | "A_m" (ideal) | "omega_flux" (flux)
+# start      = 0.090
+# stop       = 0.106
+# num_points = 17
