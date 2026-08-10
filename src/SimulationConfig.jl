@@ -10,6 +10,7 @@ export load_coupled_dynamics_config
 export load_tuned_dynamics_config
 export load_parametric_config
 export load_parametric_2q1c_config
+export load_floquet_hybridization_config
 export expand_sweep
 export print_device_config, list_configs
 
@@ -168,6 +169,18 @@ function _require_interaction(dev, name::String)
     (dev.interactions !== nothing && haskey(dev.interactions, Symbol(name))) ||
         error("device has no interaction named \"$name\"")
     return dev.interactions[Symbol(name)]
+end
+
+"""
+    _require_drive(dev, name::String) → entry
+
+Look up a device drive by name, raising a clear error (instead of a bare
+`KeyError`) when it is absent.
+"""
+function _require_drive(dev, name::String)
+    (dev.drives !== nothing && haskey(dev.drives, Symbol(name))) ||
+        error("device has no drive named \"$name\"")
+    return dev.drives[Symbol(name)]
 end
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1068,6 +1081,132 @@ function load_mist_config(device_path::String, task_path::String)
 
     return (; metadata, qubit, resonator, coupling, drive, waveguide,
               floquet, pulse, time = time_params, sweep)
+end
+
+"""
+    load_floquet_hybridization_config(device_path, task_path) → NamedTuple
+
+Loader for the `floquet_hybridization` study: driven-transmon Floquet
+spectrum + computational-state hybridization vs charge drive amplitude
+(no time evolution). Required device parameters: transmon qubit
+(`Ec`, `Ej`, `ng`) + drive (`omega_d`).
+
+Returns a NamedTuple with fields:
+
+- `metadata` : `[metadata]` block or `nothing`
+- `qubit`    : transmon component with `[simParams.<name>]` overlay applied
+- `drive`    : drive component (`omega_d` is the only parameter used)
+- `floquet`  : `(method, reference, charge_amp_step, charge_amp_max,
+                M_replicas, n_steps)`
+- `sweep`    : `(n_g, ej_ec_ratio)` from the optional `[sweep]` section, or
+               `nothing` (caller falls back to the device qubit's `ng`).
+               `n_g` is a `Vector{Float64}`; `ej_ec_ratio` is a
+               `Vector{Float64}` or `nothing` when the axis is absent (the
+               caller substitutes the device's own `Ej/Ec`). Each axis accepts
+               a scalar, an array, or a `{min, max, length}` table.
+
+## Task TOML format
+```toml
+[metadata]
+experiment_name = "hybridization_scan"
+
+[target]
+qubit_name = "qubit1"
+drive_name = "res1_microwave"
+
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+[floquet]
+method          = "propagator"   # only "propagator" is supported
+reference       = ["adiabatic", "bare"]
+charge_amp_step = 0.05           # GHz (charge drive amp zeta grid step)
+charge_amp_max  = 5.0            # GHz (grid stop; grid always starts at 0)
+
+[sweep]                          # optional; default: device qubit ng
+n_g = [0.0, 0.25]                # scalar / array / {min,max,length}
+# Optional second axis: Ej = ratio * Ec (Ec held fixed, as in experiment).
+# Omit it to stay at the device's own Ej/Ec.
+ej_ec_ratio = { min = 20.0, max = 80.0, length = 41 }
+```
+The two axes form a Cartesian grid; the workflow sweeps the charge drive
+amplitude at every `(n_g, ej_ec_ratio)` point.
+"""
+function load_floquet_hybridization_config(device_path::String, task_path::String)
+    dev  = load_device_config(device_path)
+    task = TOML.parsefile(task_path)
+
+    metadata = haskey(task, "metadata") ? _dict_to_namedtuple(task["metadata"]) : nothing
+
+    haskey(task, "target") ||
+        error("load_floquet_hybridization_config: missing required [target] section")
+    target_sec = task["target"]
+    for key in ("qubit_name", "drive_name")
+        haskey(target_sec, key) ||
+            error("load_floquet_hybridization_config: missing required target.$key")
+    end
+    qname = target_sec["qubit_name"]
+    qubit = _attach_sim_params(_require_component(dev, qname), task, qname)
+    drive = _require_drive(dev, target_sec["drive_name"])
+
+    # --- [floquet] ---
+    haskey(task, "floquet") ||
+        error("load_floquet_hybridization_config: missing required [floquet] section")
+    f = task["floquet"]
+    method = String(get(f, "method", "propagator"))
+    method in ("propagator", "Shirley") ||
+        error("load_floquet_hybridization_config: floquet.method must be " *
+              "\"propagator\" or \"Shirley\"; got \"$method\"")
+    reference = _parse_floquet_reference(get(f, "reference", "adiabatic"))
+    for key in ("charge_amp_step", "charge_amp_max")
+        haskey(f, key) ||
+            error("load_floquet_hybridization_config: missing required floquet.$key")
+    end
+    floquet = (
+        method          = method,
+        reference       = reference,
+        charge_amp_step = Float64(f["charge_amp_step"]),
+        charge_amp_max  = Float64(f["charge_amp_max"]),
+        M_replicas      = haskey(f, "M_replicas") ? Int(f["M_replicas"])  : nothing,
+        n_steps         = haskey(f, "n_steps")    ? Int(f["n_steps"])     : nothing,
+    )
+
+    # --- [sweep] (optional; n_g and/or ej_ec_ratio axes) ---
+    sweep = if haskey(task, "sweep")
+        sw = task["sweep"]
+        haskey(sw, "n_g") ||
+            error("load_floquet_hybridization_config: [sweep] requires an n_g " *
+                  "value, array, or {min, max, length} table")
+        # `ej_ec_ratio` is optional. It is left as `nothing` when absent rather
+        # than defaulted here, because deriving the device's own Ej/Ec needs
+        # `Ec` -- and this module is deliberately physics-free. The workflow
+        # substitutes the device ratio.
+        (; n_g          = _axis_values(sw["n_g"], "sweep.n_g"),
+           ej_ec_ratio  = haskey(sw, "ej_ec_ratio") ?
+                          _axis_values(sw["ej_ec_ratio"], "sweep.ej_ec_ratio") :
+                          nothing)
+    else
+        nothing
+    end
+
+    return (; metadata, qubit, drive, floquet, sweep)
+end
+
+# Materialize one sweep axis into explicit values. Accepts a bare scalar, an
+# array, or a `{min, max, length}` table -- the latter two via the shared
+# `_parse_axis` / `_materialize_axis` helpers also used by the mist grid sweep.
+function _axis_values(spec, name::AbstractString)
+    vals = if spec isa Dict || spec isa AbstractVector
+        _materialize_axis(_parse_axis(spec))
+    elseif spec isa Real
+        Float64[Float64(spec)]
+    else
+        error("load_floquet_hybridization_config: $name must be a number, an " *
+              "array, or a {min, max, length} table; got $(typeof(spec))")
+    end
+    isempty(vals) && error("load_floquet_hybridization_config: $name must not be empty")
+    return collect(Float64, vals)
 end
 
 """
