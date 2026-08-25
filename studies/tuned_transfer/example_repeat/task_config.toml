@@ -1,0 +1,43 @@
+# tuned_transfer env-check task -- N identical operations + per-operation state.
+# Loader: SimulationConfig.load_tuned_dynamics_config.
+#
+# Three IDENTICAL operations on q1, expressed by the TWO control knobs
+# (omega, count) instead of three hand-written [[frequency.step]] blocks. The
+# loader lowers [frequency.repeat] into windows [200,264) [280,344) [360,424)
+# (width 64, period 80 -> 16 ns park between operations) and records the state
+# after each operation at its t_off (264, 344, 424).
+[metadata]
+experiment_name = "tuned_q1_three_identical_ops"
+
+[target]
+qubits    = ["q1", "qe", "q3"]
+resonator = "re"
+
+# Qubit dim is forced to 2 by the qubit component (QubitPhyParams); only the
+# resonator Fock truncation is read.
+[simParams.re]
+dim = 4
+
+[initial]
+excited = ["q1"]
+
+[time]
+t_end = 480.0        # must cover the last snapshot (op3 t_off = 424) + trailing park
+dt    = 1.0          # op boundaries 264/344/424 land exactly on this grid
+
+[frequency]
+mode = "step"        # "step" | "sine" (the repeat sugar is step-mode only)
+
+# Compact N-identical-operations block: the two control knobs + fixed pulse shape.
+[frequency.repeat]
+qubit   = "q1"
+omega   = 31.415927   # KNOB 1: tune-to (hub) frequency each operation (2*pi*5.0)
+count   = 3           # KNOB 2: operation number N
+t_start = 200.0       # t_on of operation 1 (ns)
+width   = 64.0        # on-window length; t_off = t_on + width (ns)
+period  = 80.0        # op-to-op spacing; park gap = period - width = 16 ns
+
+# Collect the state after each operation.
+[collect]
+states = true         # store full density matrices per op (snap_states_re/im); false -> populations only
+at     = "t_off"      # "t_off" (end of tune window) | "period_end" (end of park)

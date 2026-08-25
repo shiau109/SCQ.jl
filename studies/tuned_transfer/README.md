@@ -65,7 +65,71 @@ qubit adds a deviation term `(omega_i(t) - omega_i0) n_i`. `mesolve` with
 and rates are angular (rad/ns); times in ns. A resonator-bus topology (couple
 q1-re, q3-re and tune both qubits onto omega_r) is a natural extension.
 
+## Repeated operations + per-operation state (`[frequency.repeat]`, `[collect]`)
+
+When a run is **N identical operations** (the same tuning pulse on one qubit,
+repeated in separate windows), skip the N hand-written `[[frequency.step]]` blocks
+and use a compact `[frequency.repeat]` block controlled by **two knobs**: `omega`
+(the tune-to frequency of every operation) and `count` (the operation number N).
+The loader lowers it, in `load_tuned_dynamics_config`, into `count` ordinary step
+windows -- operation `k` occupies `[t_start + (k-1)*period, + width)` -- so the
+build code and the per-qubit non-overlap validator are unchanged. It may coexist
+with explicit `[[frequency.step]]` windows for spectator qubits.
+
+```toml
+[frequency]
+mode = "step"
+
+[frequency.repeat]
+qubit   = "q1"
+omega   = 31.415927   # KNOB 1: tune-to frequency each operation (angular rad/ns)
+count   = 3           # KNOB 2: operation number N
+t_start = 200.0
+width   = 64.0        # t_off = t_on + width
+period  = 80.0        # op spacing; park gap = period - width
+
+[collect]
+states = true         # store density matrices per op (else populations only)
+at     = "t_off"      # snapshot at end of tune window; "period_end" = end of park
+```
+
+With a repeat block, `run.jl` additionally records the **state after each
+operation** at its snapshot time: `snap_op` (1..N), `snap_t`, `snap_expect`
+`(n_elements, N)` populations, and -- when `[collect].states = true` --
+`snap_states_re`/`snap_states_im` `(D, D, N)` density matrices. `export.jl` adds a
+third panel (population vs operation number) and marks the boundaries on the time
+trace. Snapshot populations are computed exactly from the saved density matrices;
+`snap.expect` and the full `expect` trace both stay full-resolution (QuantumToolbox
+records e_ops on the whole `tlist` independent of `saveat`). Operation boundaries
+must land on the `dt` grid.
+
+### omega sweep
+
+Make `omega` a `{ min, max, length }` grid and `run.jl` takes the sweep path
+(`run_tuned_transfer_sweep`): it loops `omega`, collecting the state after every
+operation `k = 1..N` at each point -> `all_snap_expect (n_elements, N, n_omega)`
+(and `all_snap_states (D, D, N, n_omega)` if `states = true`). `export.jl` renders
+per-element `(operation number x omega)` heatmaps + final-operation populations vs
+omega. The operation-number axis is free within one run (dynamics are causal), so
+only `omega` is looped.
+
+```toml
+[frequency.repeat]
+qubit   = "q1"
+omega   = { min = 25.132741, max = 37.699112, length = 21 }
+count   = 3
+t_start = 200.0
+width   = 64.0
+period  = 80.0
+```
+
+Bundled cases: `example/` (explicit two-window step, unchanged),
+`example_repeat/` (three identical ops + density matrices),
+`example_sweep/` (omega grid across the hub resonance).
+
 ```bash
-julia studies/tuned_transfer/run.jl
-julia studies/tuned_transfer/export.jl
+julia studies/tuned_transfer/run.jl                          # bundled example/
+julia studies/tuned_transfer/run.jl studies/tuned_transfer/example_repeat
+julia studies/tuned_transfer/run.jl studies/tuned_transfer/example_sweep
+julia studies/tuned_transfer/export.jl studies/tuned_transfer/example_repeat
 ```

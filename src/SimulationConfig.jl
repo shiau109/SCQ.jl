@@ -11,7 +11,7 @@ export load_tuned_dynamics_config
 export load_parametric_config
 export load_parametric_2q1c_config
 export load_floquet_hybridization_config
-export expand_sweep
+export expand_sweep, expand_repeat_windows
 export print_device_config, list_configs
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -676,12 +676,34 @@ per-qubit eigenfrequency schedule. The inverse of `load_coupled_dynamics_config`
 - `couplings` : `Vector` of `(name::Symbol, entry)` for every device interaction
                 whose BOTH `target_1`/`target_2` are selected elements (the
                 constant coupling backbone; `entry.physicsParams.g`)
-- `frequency` : `(mode::String, step, sine)` where `mode` is `"step"` or `"sine"`;
-                the active field is a `Vector`, the other is `nothing`:
-                - `step` : `(qubit::Symbol, t_on, t_off, omega)` piecewise-constant windows
-                - `sine` : `(qubit::Symbol, A, omega_m, phi)` sinusoidal modulation
+- `frequency` : `(mode::String, step, sine, snapshots, repeat)` where `mode` is
+                `"step"` or `"sine"`; the active schedule field is a `Vector`, the
+                other is `nothing`:
+                - `step`      : `(qubit::Symbol, t_on, t_off, omega)` piecewise-constant windows
+                - `sine`      : `(qubit::Symbol, A, omega_m, phi)` sinusoidal modulation
+                - `snapshots` : `Vector` of `(op, qubit, t_on, t_off, omega, snapshot_t)`
+                                per-operation boundary records, non-empty only when a
+                                `[frequency.repeat]` block is present (empty otherwise)
+                - `repeat`    : structured `[frequency.repeat]` spec
+                                `(qubit, count, t_start, width, period, omega_grid)`
+                                or `nothing`. `omega_grid` is a length-1 `Vector` for a
+                                scalar `omega`, or the materialised grid for an
+                                `omega = { min, max, length }` sweep.
 - `time`      : `(t_end, dt)` simulation time grid
 - `initial`   : `(excited::Vector{String},)` qubit names prepared in |e>
+- `collect`   : `(states::Bool, at::String)` from `[collect]`, or `nothing`. `at` is
+                `"t_off"` (snapshot at end of each tune window) or `"period_end"` (end
+                of the following park). `states` requests full density matrices per op.
+
+## Compact N-identical-operations sugar (`[frequency.repeat]`)
+
+A `[frequency.repeat]` block (step mode only) expands, in the loader, into `count`
+ordinary step windows on one qubit -- so the build code and the per-qubit
+non-overlap validator are unchanged. Operation `k` occupies
+`[t_start + (k-1)*period, t_start + (k-1)*period + width)`, all at `omega`. It may
+coexist with explicit `[[frequency.step]]` windows for spectator qubits. `omega`
+may be a scalar or a `{ min, max, length }` grid (the study's `omega` sweep axis).
+See `expand_repeat_windows`.
 
 Physics convention: frequencies/rates are angular (rad/ns), times in ns (no
 auto-2pi conversion) — so `omega`, `A`, `omega_m`, and each coupling `g` are all
@@ -717,6 +739,18 @@ omega = 31.415927            # tune q1 into resonance with hub qe
 # A       = 11.309734
 # omega_m = 6.283185
 # phi     = 0.0
+
+# [frequency.repeat]         # N identical operations (two knobs: omega + count)
+# qubit   = "q1"
+# omega   = 31.415927        # scalar, or { min = .., max = .., length = .. } to sweep
+# count   = 3                # operation number N
+# t_start = 200.0
+# width   = 64.0             # t_off = t_on + width
+# period  = 80.0             # op spacing; park gap = period - width
+
+# [collect]                  # optional per-operation state collection
+# states = true              # also store density matrices per op (else populations only)
+# at     = "t_off"           # "t_off" | "period_end"
 ```
 """
 function load_tuned_dynamics_config(device_path::String, task_path::String)
@@ -765,29 +799,87 @@ function load_tuned_dynamics_config(device_path::String, task_path::String)
         error("load_tuned_dynamics_config: [frequency].mode must be \"step\" or \"sine\"; got \"$mode\"")
 
     qset = Set(Symbol.(qnames))
-    step = nothing
-    sine = nothing
+
+    # --- optional per-operation state collection ([collect]) ---
+    coll = nothing
+    if haskey(task, "collect")
+        c  = task["collect"]
+        at = String(get(c, "at", "t_off"))
+        at in ("t_off", "period_end") ||
+            error("load_tuned_dynamics_config: [collect].at must be \"t_off\" or \"period_end\"; got \"$at\"")
+        coll = (; states = Bool(get(c, "states", true)), at = at)
+    end
+    snap_at = coll === nothing ? "t_off" : coll.at
+
+    step       = nothing
+    sine       = nothing
+    snapshots  = NamedTuple[]     # per-operation boundary records (empty unless a repeat block)
+    repeatspec = nothing          # structured [frequency.repeat] spec (carries omega_grid) or nothing
     if mode == "step"
-        haskey(fsec, "step") ||
-            error("load_tuned_dynamics_config: [frequency].mode = \"step\" requires [[frequency.step]] entries")
-        raw = fsec["step"]
-        raw isa AbstractVector ||
-            error("load_tuned_dynamics_config: [frequency.step] must be an array of tables ([[frequency.step]])")
-        isempty(raw) && error("load_tuned_dynamics_config: [[frequency.step]] is empty")
         step = NamedTuple[]
-        for (i, s) in enumerate(raw)
-            for k in ("qubit", "t_on", "t_off", "omega")
-                haskey(s, k) || error("load_tuned_dynamics_config: [[frequency.step]] entry $i missing \"$k\"")
+        # explicit windows (unchanged form) -- now OPTIONAL when [frequency.repeat] is present
+        if haskey(fsec, "step")
+            raw = fsec["step"]
+            raw isa AbstractVector ||
+                error("load_tuned_dynamics_config: [frequency.step] must be an array of tables ([[frequency.step]])")
+            isempty(raw) && error("load_tuned_dynamics_config: [[frequency.step]] is empty")
+            for (i, s) in enumerate(raw)
+                for k in ("qubit", "t_on", "t_off", "omega")
+                    haskey(s, k) || error("load_tuned_dynamics_config: [[frequency.step]] entry $i missing \"$k\"")
+                end
+                q = Symbol(s["qubit"])
+                q in qset ||
+                    error("load_tuned_dynamics_config: [[frequency.step]] entry $i qubit \"$(s["qubit"])\" is not in [target].qubits")
+                ton = Float64(s["t_on"]); toff = Float64(s["t_off"])
+                ton < toff ||
+                    error("load_tuned_dynamics_config: [[frequency.step]] entry $i requires t_on < t_off (got $ton, $toff)")
+                push!(step, (; qubit = q, t_on = ton, t_off = toff, omega = Float64(s["omega"])))
             end
-            q = Symbol(s["qubit"])
-            q in qset ||
-                error("load_tuned_dynamics_config: [[frequency.step]] entry $i qubit \"$(s["qubit"])\" is not in [target].qubits")
-            ton = Float64(s["t_on"]); toff = Float64(s["t_off"])
-            ton < toff ||
-                error("load_tuned_dynamics_config: [[frequency.step]] entry $i requires t_on < t_off (got $ton, $toff)")
-            push!(step, (; qubit = q, t_on = ton, t_off = toff, omega = Float64(s["omega"])))
         end
-        # per-qubit windows must not overlap (the build closure is first-match-wins)
+        # compact N-identical-operations sugar: lower [frequency.repeat] into step windows.
+        # The two control knobs are `omega` (tune-to frequency per operation) and `count` (N).
+        if haskey(fsec, "repeat")
+            rep = fsec["repeat"]
+            rep isa AbstractDict ||
+                error("load_tuned_dynamics_config: [frequency.repeat] must be a table")
+            for k in ("qubit", "omega", "count", "t_start", "width")
+                haskey(rep, k) ||
+                    error("load_tuned_dynamics_config: [frequency.repeat] missing \"$k\"")
+            end
+            rq = Symbol(rep["qubit"])
+            rq in qset ||
+                error("load_tuned_dynamics_config: [frequency.repeat].qubit \"$(rep["qubit"])\" is not in [target].qubits")
+            rcount = Int(rep["count"])
+            rcount >= 1 || error("load_tuned_dynamics_config: [frequency.repeat].count must be >= 1 (got $rcount)")
+            rt0 = Float64(rep["t_start"]); rw = Float64(rep["width"])
+            rw > 0 || error("load_tuned_dynamics_config: [frequency.repeat].width must be > 0 (got $rw)")
+            rper = Float64(get(rep, "period", rw))
+            rper >= rw ||
+                error("load_tuned_dynamics_config: [frequency.repeat].period ($rper) must be >= width ($rw)")
+            # omega: scalar, OR an inline-table grid { min, max, length } (MIST sweep form)
+            om = rep["omega"]
+            omega_grid = if om isa AbstractDict
+                for k in ("min", "max", "length")
+                    haskey(om, k) ||
+                        error("load_tuned_dynamics_config: [frequency.repeat].omega grid missing \"$k\"")
+                end
+                Int(om["length"]) >= 1 ||
+                    error("load_tuned_dynamics_config: [frequency.repeat].omega.length must be >= 1")
+                collect(Float64, range(Float64(om["min"]), Float64(om["max"]); length = Int(om["length"])))
+            else
+                [Float64(om)]
+            end
+            repeatspec = (; qubit = rq, count = rcount, t_start = rt0,
+                            width = rw, period = rper, omega_grid)
+            exp = expand_repeat_windows(repeatspec, omega_grid[1]; at = snap_at)  # representative omega
+            append!(step, exp.windows)
+            append!(snapshots, exp.snapshots)
+        end
+        isempty(step) &&
+            error("load_tuned_dynamics_config: [frequency].mode = \"step\" requires " *
+                  "[[frequency.step]] entries and/or a [frequency.repeat] block")
+        # per-qubit windows must not overlap (the build closure is first-match-wins); runs over
+        # the MERGED explicit+repeat list, so it also guards collisions between the two forms.
         for q in qset
             wins = sort([w for w in step if w.qubit == q]; by = w -> w.t_on)
             for i in 2:length(wins)
@@ -815,7 +907,7 @@ function load_tuned_dynamics_config(device_path::String, task_path::String)
                            phi = Float64(get(s, "phi", 0.0))))
         end
     end
-    frequency = (; mode, step, sine)
+    frequency = (; mode, step, sine, snapshots, repeat = repeatspec)
 
     # --- validation (clear errors, not bare KeyErrors) ---
     for q in qubits
@@ -833,10 +925,17 @@ function load_tuned_dynamics_config(device_path::String, task_path::String)
     tm = task["time"]
     time = (t_end = Float64(tm["t_end"]), dt = Float64(tm["dt"]))
 
+    # every per-operation snapshot must land inside the integration span
+    for s in snapshots
+        s.snapshot_t <= time.t_end + 1e-9 ||
+            error("load_tuned_dynamics_config: operation $(s.op) snapshot time $(s.snapshot_t) " *
+                  "exceeds [time].t_end = $(time.t_end); raise t_end to cover the schedule")
+    end
+
     excited = haskey(task, "initial") ? String.(get(task["initial"], "excited", String[])) : String[]
     initial = (; excited)
 
-    return (; metadata, qubits, resonator, couplings, frequency, time, initial)
+    return (; metadata, qubits, resonator, couplings, frequency, time, initial, collect = coll)
 end
 
 """
@@ -1319,6 +1418,42 @@ function _materialize_axis(ax)
     else
         error("unknown axis kind $(ax.kind)")
     end
+end
+
+"""
+    expand_repeat_windows(rep, omega; at = "t_off") → (; windows, snapshots)
+
+Lower a compact "N identical operations" spec into the ordinary
+`[[frequency.step]]` window representation used by `tuned_transfer`, plus the
+matching per-operation snapshot records. `rep` is the structured repeat spec
+`(; qubit::Symbol, count::Int, t_start, width, period)` (as stored in
+`cfg.frequency.repeat`); `omega` is the single tune-to frequency applied to every
+operation (angular rad/ns). Operation `k` (1-based) occupies
+`[t_start + (k-1)*period, t_start + (k-1)*period + width)`.
+
+Returns:
+- `windows`   : `Vector` of `(; qubit, t_on, t_off, omega)` step windows
+- `snapshots` : `Vector` of `(; op, qubit, t_on, t_off, omega, snapshot_t)` where
+                `snapshot_t` is `t_off` (default, `at = "t_off"` — end of the tune
+                window) or `t_on + period` (`at = "period_end"` — end of the park).
+
+Pure (no physics deps); called by `load_tuned_dynamics_config` with the
+representative `omega`, and re-called per point by the study's `omega` sweep.
+"""
+function expand_repeat_windows(rep, omega::Real; at::AbstractString = "t_off")
+    at in ("t_off", "period_end") ||
+        error("expand_repeat_windows: `at` must be \"t_off\" or \"period_end\"; got \"$at\"")
+    windows   = NamedTuple[]
+    snapshots = NamedTuple[]
+    for k in 1:rep.count
+        ton    = rep.t_start + (k - 1) * rep.period
+        toff   = ton + rep.width
+        snap_t = at == "period_end" ? (ton + rep.period) : toff
+        push!(windows,   (; qubit = rep.qubit, t_on = ton, t_off = toff, omega = Float64(omega)))
+        push!(snapshots, (; op = k, qubit = rep.qubit, t_on = ton, t_off = toff,
+                            omega = Float64(omega), snapshot_t = snap_t))
+    end
+    return (; windows, snapshots)
 end
 
 # ═══════════════════════════════════════════════════════════════════════
