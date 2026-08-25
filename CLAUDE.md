@@ -88,6 +88,7 @@ SCQ.jl/                          ← repo root IS the `SCQ` Julia package
 │   ├── parametric_drive/        ← parametric (flux-modulation) sim + sweep (flux-driven qubit+resonator)
 │   ├── parametric_2Q1C/         ← two data qubits + tunable coupler, parametric-modulation transfer (Duffing q1+q2+coupler, g_const exchange couplings)
 │   ├── readout_pulse_shaping/   ← shaped intracavity field Square/TwoStep/ThreeStep (driven resonator+waveguide)
+│   ├── floquet_hybridization/   ← driven-transmon Floquet spectrum + hybridization Theta of |0>,|1> vs drive amp (mist Stage A only, no sesolve)
 │   └── mist/                    ← MIST pipeline (reference study; WORKFLOW.md + task_config_example/)
 │
 ├── data/                        ← Precomputed sweep results (.h5)
@@ -372,6 +373,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   - `load_coupled_dynamics_config(device, task)` → open-system network dynamics (qubits, resonator, couplings, schedule, time, initial)
   - `load_tuned_dynamics_config(device, task)` → open-system network dynamics: constant couplings + time-dependent qubit eigenfrequencies (qubits, resonator, couplings, frequency (step|sine), time, initial)
   - `load_mist_config(device, task)` → unified MIST task config (qubit, resonator, coupling, drive, waveguide, floquet, pulse?, time, sweep)
+  - `load_floquet_hybridization_config(device, task)` → floquet_hybridization task config (qubit, drive, floquet with charge_amp_max, optional sweep axes `n_g` + `ej_ec_ratio`; each accepts scalar / array / {min,max,length})
   - `load_readout_config(device, task)` → readout task config (resonator, drive, `pulse` flat NamedTuple ready to splat into `PulseShapeParams`, `readout` for any remaining physics scalars). The `[readout]` section is **optional**: when absent, both `pulse` and `readout` are `nothing`.
   - `load_parametric_config(device, task)` → parametric / flux-modulation task config
   - `load_parametric_2q1c_config(device, task)` → parametric 2-qubit + 1-coupler transfer task (Duffing q1/q2/coupler, g_const exchange couplings, ideal-sine or flux coupler modulation, optional omega_m / A_m / omega_flux sweep)

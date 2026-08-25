@@ -37,6 +37,7 @@ study's README. Reusable device templates live in `../devices_config/`.
 | `parametric_2Q1C` | Parametric excitation transfer between two data qubits via a frequency-modulated tunable coupler; all basis-state populations, single run or sweep over omega_m / A_m / omega_flux | two Duffing qubits + Duffing coupler + three exchange couplings with g_const | `load_parametric_2q1c_config` | `run.jl` / `export.jl` |
 | `readout_pulse_shaping` | Analytic shaped intracavity readout field (Square / TwoStep / ThreeStep) with amplitude + phase correction | driven resonator + waveguide + readout drive (`driven_r`) | `load_readout_config` | `run.jl` / `export.jl`, notebook |
 | `mist` | Two-phase MIST pipeline: Floquet basis (Stage A) + projection sweep (Stage B); own storage tree and overwrite policy | qubit + resonator + coupling + drive + waveguide (`driven_qr`) | `load_mist_config` | `run.jl` / `export.jl`, `run_mist.ipynb` / `plot_mist.ipynb`; see `WORKFLOW.md` |
+| `floquet_hybridization` | Driven-transmon Floquet quasienergy spectrum + hybridization Theta = 1 - \|<c\|psi>\|^2 of \|0> and \|1> vs charge drive amp (arXiv:2501.09161 Eq. S30), swept over n_g and/or Ej/Ec; 2D Theta maps in the FIG. S9 format. No time evolution (mist Stage A only) | transmon Ec, Ej, ng + drive omega_d (`driven_q`) | `load_floquet_hybridization_config` | `run.jl` / `export.jl` |
 
 `mist` is the reference study for the conventions (compute/export notebook
 twins, `WORKFLOW.md` pipeline spec, `task_config_example/` template TOMLs).
