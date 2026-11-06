@@ -45,8 +45,10 @@ function main(case::AbstractString = joinpath(@__DIR__, "example"))
     println("MIST run")
     println("  case       = ", case)
     println("  experiment = ", task_name)
+    field = cfg.photon !== nothing ? "n(t) = $(cfg.photon.shape) (given)" :
+            cfg.pulse  !== nothing ? "pulse = $(cfg.pulse.pulse_shape)" : "constant drive"
     println("  sweep      = ", cfg.sweep.mode, " | floquet = ", cfg.floquet.method,
-            " | pulse = ", cfg.pulse === nothing ? "(constant drive)" : cfg.pulse.pulse_shape)
+            " | field = ", field)
 
     result = run_mist_task(cfg; data_root = data_root, device_name = device_name,
                            task_name = task_name, verbose = true)

@@ -40,7 +40,9 @@ module MISTOrchestrator
     Materialize physics + numerics structs from a `load_mist_config` config.
 
     Returns `(qubit_phys, qubit_sim, resonator, coupling, drive, waveguide,
-    pulse, has_pulse)` where `pulse` is a `PulseShapeParams` or `nothing`.
+    pulse, has_pulse, photon, has_photon, references)` where `pulse` is a
+    `PulseShapeParams` or `nothing`, and `photon` is the
+    `(shape, ti, Du, rise, slope)` block of a directly given n(t) or `nothing`.
     """
     function build_physics(cfg)
         qubit_phys = TransmonPhyParams(; cfg.qubit.physicsParams...)
@@ -51,9 +53,45 @@ module MISTOrchestrator
         waveguide  = ResonatorWaveguidePhyParams(; cfg.waveguide.physicsParams...)
         has_pulse  = cfg.pulse !== nothing
         pulse      = has_pulse ? PulseShapeParams(; cfg.pulse...) : nothing
+        has_photon = cfg.photon !== nothing
+        photon     = cfg.photon
         references = collect(String, cfg.floquet.reference)
         return (; qubit_phys, qubit_sim, resonator, coupling, drive, waveguide,
-                  pulse, has_pulse, references)
+                  pulse, has_pulse, photon, has_photon, references)
+    end
+
+    # Ramp time of each edge (ns): fixed `rise`, or `n_photon / slope` at a fixed rate.
+    photon_rise(photon, n_photon::Real) =
+        photon.slope === nothing ? photon.rise : float(n_photon) / photon.slope
+
+    """
+        square_photon_alpha(photon, n_photon) -> Function
+
+    Field amplitude `alpha(t) = sqrt(n(t))` for a square photon number:
+    `n(t) = n_photon` on `photon.ti <= t < photon.ti + photon.Du`, else 0.
+    With a ramp `r = photon_rise(photon, n_photon) > 0`, n(t) ramps linearly
+    0 -> `n_photon` over `[ti, ti + r]` and back to 0 over `[ti + Du, ti + Du + r]`.
+    Real-valued: the transmon only sees `|alpha(t)|` (`A_q = 2 g |alpha|`).
+    """
+    function square_photon_alpha(photon, n_photon::Real)
+        n  = float(n_photon)
+        t0 = photon.ti
+        t1 = photon.ti + photon.Du
+        r  = photon_rise(photon, n_photon)
+        function level(t)   # n(t) / n_photon
+            t < t0     && return 0.0
+            t < t0 + r && return (t - t0) / r
+            t < t1     && return 1.0
+            t < t1 + r && return 1 - (t - t1) / r
+            return 0.0
+        end
+        return t -> sqrt(n * level(t))
+    end
+
+    # Times where a square n(t) has a jump or a kink.
+    function square_photon_edges(photon, n_photon::Real)
+        r = photon_rise(photon, n_photon)
+        return unique([photon.ti, photon.ti + r, photon.ti + photon.Du, photon.ti + photon.Du + r])
     end
 
     # =====================================================================
@@ -65,11 +103,14 @@ module MISTOrchestrator
 
     Maximum |alpha(t)| over the simulation window for a single sweep point.
 
-    The point's `transmission_amp` overrides `phys.drive.amplitude`. In the
-    pulse branch, both `|g>` and `|e>` trajectories (resonator omega shifted by
-    `0` / `-2*X_eff`) are evaluated and the larger maximum is returned.
+    With a directly given n(t) (`[photon]`) this is `sqrt(point.n_photon)`.
+    Otherwise the point's `transmission_amp` overrides `phys.drive.amplitude`.
+    In the pulse branch, both `|g>` and `|e>` trajectories (resonator omega
+    shifted by `0` / `-2*X_eff`) are evaluated and the larger maximum is
+    returned.
     """
     function max_alpha_for_point(phys, point)
+        phys.has_photon && return sqrt(float(point.n_photon))
         drive_pt = DrivingPhyParams(omega_d   = phys.drive.omega_d,
                                     amplitude = point.transmission_amp)
         if phys.has_pulse
@@ -147,7 +188,7 @@ module MISTOrchestrator
     function mist_params_hash(cfg)
         return params_hash(
             cfg.qubit, cfg.resonator, cfg.coupling, cfg.drive, cfg.waveguide,
-            _floquet_subset_for_hash(cfg), cfg.pulse, cfg.time, cfg.sweep,
+            _floquet_subset_for_hash(cfg), cfg.pulse, cfg.photon, cfg.time, cfg.sweep,
         )
     end
 
@@ -677,16 +718,19 @@ module MISTOrchestrator
                               floquet_basis, verbose=false) -> NamedTuple
 
     For every expanded sweep point, run the lab-frame sesolve under the
-    point's `transmission_amp`, project onto the per-`n_g` Floquet modes
-    carried by `floquet_basis` (the result of `compute_floquet_basis`), and
-    persist the per-point and (in grid mode) summary artifacts.
+    point's `transmission_amp` or `n_photon`, project onto the per-`n_g`
+    Floquet modes carried by `floquet_basis` (the result of
+    `compute_floquet_basis`), and persist the per-point and (in grid mode)
+    summary artifacts.
 
     Initial states are the bare basis states `|0>` and `|1>` of the transmon
     Hamiltonian, stored under `init_00` / `init_01`.
 
     In the pulse branch the |g>/|e> trajectories use a resonator detuned by
     `0` / `-2*X_eff` (dispersive readout convention); in the constant branch
-    a single `coherent_resonator_field` is used for both inits.
+    a single `coherent_resonator_field` is used for both inits. In the
+    photon branch both inits share the square n(t) of `[photon]`, and the
+    solver is told to stop at its edges (and ramp kinks).
 
     Returns:
       `(paths, points, t_list, decisions)` — `decisions[path]` is `:write`
@@ -712,6 +756,12 @@ module MISTOrchestrator
                                   step = T_period * cfg.time.period_multiplier,
                                   stop = float(stop_time)))
         n_t = length(t_list)
+
+        # Edges of a square n(t) (jumps, or ramp kinks): make the ODE solver
+        # stop on them instead of stepping across them.
+        drive_edges(p) = phys.has_photon ?
+            filter(t -> 0 < t < stop_time, square_photon_edges(phys.photon, p.n_photon)) :
+            Float64[]
 
         # Lookup: point -> (amp_grid, tracked_modes, H, n_charge). H/n_charge
         # are not persisted by the Floquet basis, so rebuild once per unique
@@ -769,11 +819,12 @@ module MISTOrchestrator
         end
 
         # ---- Pre-allocate grid summary buffers -----------------------------
-        local n_g_axis, transmission_amp_axis, grid_pops, grid_nbar
+        level_key = cfg.sweep.level_key   # :transmission_amp or :n_photon
+        local n_g_axis, level_axis, grid_pops, grid_nbar
         if cfg.sweep.mode == "grid"
-            n_g_axis              = sort!(unique([p.n_g for p in points]))
-            transmission_amp_axis = sort!(unique([p.transmission_amp for p in points]))
-            n_ng  = length(n_g_axis); n_amp = length(transmission_amp_axis)
+            n_g_axis   = sort!(unique([p.n_g for p in points]))
+            level_axis = sort!(unique([getproperty(p, level_key) for p in points]))
+            n_ng  = length(n_g_axis); n_amp = length(level_axis)
             # grid_pops[init_idx][reference] :: (n_ng, n_amp, n_t, n_modes)
             grid_pops = Dict(i => Dict(ref => zeros(Float64, n_ng, n_amp, n_t, n_modes)
                                        for ref in phys.references)
@@ -800,13 +851,16 @@ module MISTOrchestrator
             end
 
             verbose && println("[sweep] $k/$(length(points)): n_g=$(p.n_g)",
-                               ", transmission_amp=$(p.transmission_amp)")
+                               ", $level_key=$(getproperty(p, level_key))")
 
-            # Per-point drive + alpha trajectories.
-            drive_pt = DrivingPhyParams(omega_d   = phys.drive.omega_d,
-                                        amplitude = p.transmission_amp)
+            # Per-point alpha trajectories: given n(t), or solved from the drive.
             local alpha_g, alpha_e
-            if use_pulse
+            if phys.has_photon
+                alpha_g = square_photon_alpha(phys.photon, p.n_photon)
+                alpha_e = alpha_g
+            elseif use_pulse
+                drive_pt = DrivingPhyParams(omega_d   = phys.drive.omega_d,
+                                            amplitude = p.transmission_amp)
                 X_eff = phys.coupling.X_eff
                 res_g = ResonatorPhyParams(omega   = phys.resonator.omega,
                                            kappa_i = phys.resonator.kappa_i)
@@ -817,6 +871,8 @@ module MISTOrchestrator
                 alpha_g = make_alpha_interp(L_g)
                 alpha_e = make_alpha_interp(L_e)
             else
+                drive_pt = DrivingPhyParams(omega_d   = phys.drive.omega_d,
+                                            amplitude = p.transmission_amp)
                 f = t -> coherent_resonator_field(phys.resonator, phys.waveguide,
                                                   drive_pt, t)
                 alpha_g = f
@@ -844,7 +900,8 @@ module MISTOrchestrator
                 α   = alpha_for[i]
                 A_q = t -> 2 * phys.coupling.g * abs(α(t))
                 sol = lab_frame_simulation(Hc.H, Hc.n_charge, ψ_init[i],
-                                           t_list, phys.drive.omega_d, A_q)
+                                           t_list, phys.drive.omega_d, A_q;
+                                           tstops = drive_edges(p))
                 pops_by_ref = Dict{String, Matrix{Float64}}()
                 for ref in phys.references
                     pops_by_ref[ref] = analyze_floquet_evolution(
@@ -933,7 +990,7 @@ module MISTOrchestrator
             write_grid_summary(paths.grid_summary_h5;
                 params_hash = phash, omega_d = phys.drive.omega_d,
                 n_g_axis = n_g_axis,
-                transmission_amp_axis = transmission_amp_axis,
+                level_key = level_key, level_axis = level_axis,
                 times = t_list,
                 pops_by_init  = grid_pops,
                 n_bar_by_init = grid_nbar)

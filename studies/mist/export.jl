@@ -37,19 +37,21 @@ function plot_results(case = joinpath(@__DIR__, "example"))
                   String(get(cfg.metadata, :experiment_name, "mist"))
     paths = task_paths(data_root, device_name, task_name)
 
+    lk = cfg.sweep.level_key   # second sweep axis: transmission_amp or n_photon
     if cfg.sweep.mode == "list"
         for p in expand_sweep(cfg.sweep)
             pp = point_paths(paths, p)
             isfile(pp.populations) || (println("  [skip] missing ", pp.populations); continue)
             pops = read_populations(pp.populations)
             mkpath(pp.plots_dir)
+            point_str = "n_g=$(p.n_g), $lk=$(getproperty(p, lk))"
             for ref in keys(pops.inits[0].floquet_pops), init in (0, 1)
                 plot_mode_populations(pops.times, pops.inits[init].floquet_pops[ref],
-                    "Floquet-mode populations | init |$init>, ref=$ref, n_g=$(p.n_g), amp=$(p.transmission_amp)",
+                    "Floquet-mode populations | init |$init>, ref=$ref, $point_str",
                     joinpath(pp.plots_dir, "floquet_populations_ref_$(ref)_init$(init).png"))
             end
             fig = Figure(size = (700, 320))
-            ax  = Axis(fig[1, 1]; title = "Intracavity photon number | n_g=$(p.n_g), amp=$(p.transmission_amp)",
+            ax  = Axis(fig[1, 1]; title = "Intracavity photon number | $point_str",
                        xlabel = "time (ns)", ylabel = "<n>(t)")
             lines!(ax, pops.times, pops.n_bar_g; label = "|g>", linewidth = 2)
             lines!(ax, pops.times, pops.n_bar_e; label = "|e>", linewidth = 2, linestyle = :dash)
@@ -62,11 +64,12 @@ function plot_results(case = joinpath(@__DIR__, "example"))
         s = read_grid_summary(paths.grid_summary_h5)
         grid_plots_dir = joinpath(paths.grid_root, "plots"); mkpath(grid_plots_dir)
         for ref in keys(s.inits[0].pops)
-            final_pop = s.inits[0].pops[ref][:, :, end, 1]   # (n_ng, n_amp)
+            final_pop = s.inits[0].pops[ref][:, :, end, 1]   # (n_ng, n_level)
             fig = Figure(size = (640, 420))
             ax  = Axis(fig[1, 1]; title = "Final |0>-mode population | init |0>, ref=$ref",
-                       xlabel = "n_g", ylabel = "transmission_amp")
-            hm = heatmap!(ax, s.n_g_axis, s.transmission_amp_axis, final_pop; colorrange = (0.0, 1.0))
+                       xlabel = "n_g", ylabel = String(s.level_key))
+            hm = heatmap!(ax, s.n_g_axis, getproperty(s, Symbol(s.level_key, "_axis")),
+                          final_pop; colorrange = (0.0, 1.0))
             Colorbar(fig[1, 2], hm, label = "P(mode 0, t = end)")
             save(joinpath(grid_plots_dir, "heatmap_final_pop_mode0_ref_$(ref).png"), fig)
             println("  saved ", joinpath(grid_plots_dir, "heatmap_final_pop_mode0_ref_$(ref).png"))

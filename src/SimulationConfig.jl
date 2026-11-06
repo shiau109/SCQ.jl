@@ -1046,9 +1046,16 @@ Returns a NamedTuple with fields:
 - `pulse`     : flat NamedTuple ready to splat into `PulseShapeParams`,
                 or `nothing` if `[pulse]` is absent (caller falls back to
                 a constant drive)
+- `photon`    : `(shape, ti, Du, rise, slope)` when the intracavity photon
+                number n(t) is given directly (`[photon]`), else `nothing`.
+                `slope` is `nothing` unless the ramp is set by rate. Mutually
+                exclusive with `[pulse]`.
 - `time`      : `(stop_time, period_multiplier)`
-- `sweep`     : `(mode, overwrite_policy, grid, list)` — exactly one of
-                `grid` / `list` is non-`nothing`, matching `mode`
+- `sweep`     : `(mode, overwrite_policy, level_key, grid, list)` — exactly
+                one of `grid` / `list` is non-`nothing`, matching `mode`.
+                `level_key` names the second axis: `:transmission_amp`
+                (drive coefficient epsilon, GHz; n(t) solved from the drive)
+                or `:n_photon` (plateau photon number; requires `[photon]`)
 
 ## Task TOML format
 ```toml
@@ -1097,6 +1104,28 @@ overwrite_policy = "ask"         # "ask" | "skip" | "force"
 
   [[sweep.list]]
   n_g = 0.25; transmission_amp = 0.03
+```
+
+To give the photon number directly instead of solving it from the drive,
+replace `[pulse]` with `[photon]` and sweep `n_photon` in place of
+`transmission_amp`. n(t) is then `n_photon` on `ti <= t < ti + Du` and 0
+elsewhere, the same for both initial states; the window is
+`[time].stop_time`. Edges are instantaneous unless `rise > 0`: then n(t)
+ramps linearly 0 -> `n_photon` over `[ti, ti + rise]` and back to 0 over
+`[ti + Du, ti + Du + rise]`, so `Du` stays the width at half height.
+`slope` (photons/ns) in place of `rise` fixes the ramp rate instead: each
+point ramps over `rise = n_photon / slope`, so larger plateaus ramp longer.
+```toml
+[photon]
+shape = "Square"                 # only "Square"
+ti    = 0                        # turn-on start (ns)
+Du    = 4000                     # width at half height (ns)
+rise  = 10                       # optional linear ramp of n(t) per edge (ns); default 0
+# slope = 333.3                  # or: ramp rate (photons/ns), rise = n_photon / slope
+
+[sweep.grid]
+n_g      = { min = 0.0, max = 0.5, length = 92 }
+n_photon = { min = 0.0, max = 100.0, length = 21 }
 ```
 """
 function _parse_floquet_reference(raw)
@@ -1170,16 +1199,53 @@ function load_mist_config(device_path::String, task_path::String)
         nothing
     end
 
+    # --- [photon] (optional; n(t) given directly, mutually exclusive with [pulse]) ---
+    photon = if haskey(task, "photon")
+        pulse === nothing ||
+            error("load_mist_config: [photon] and [pulse] are mutually exclusive " *
+                  "(n(t) is either given directly or solved from the drive)")
+        ph = task["photon"]
+        shape = String(get(ph, "shape", ""))
+        shape == "Square" ||
+            error("load_mist_config: photon.shape must be \"Square\"; got \"$shape\"")
+        (haskey(ph, "ti") && haskey(ph, "Du")) ||
+            error("load_mist_config: [photon] requires ti and Du (ns)")
+        ti, Du = Float64(ph["ti"]), Float64(ph["Du"])
+        (ti >= 0 && Du > 0) ||
+            error("load_mist_config: [photon] needs ti >= 0 and Du > 0; got ti = $ti, Du = $Du")
+        (haskey(ph, "rise") && haskey(ph, "slope")) &&
+            error("load_mist_config: [photon] takes rise (fixed ramp time) or slope " *
+                  "(fixed ramp rate), not both")
+        rise  = Float64(get(ph, "rise", 0.0))
+        slope = haskey(ph, "slope") ? Float64(ph["slope"]) : nothing
+        0 <= rise <= Du ||
+            error("load_mist_config: [photon] needs 0 <= rise <= Du; got rise = $rise, Du = $Du")
+        slope === nothing || slope > 0 ||
+            error("load_mist_config: [photon] needs slope > 0 (photons/ns); got $slope")
+        (shape = shape, ti = ti, Du = Du, rise = rise, slope = slope)
+    else
+        nothing
+    end
+
     # --- [time] ---
     haskey(task, "time") || error("load_mist_config: missing required [time] section")
     time_params = _dict_to_namedtuple(task["time"])
 
     # --- [sweep] ---
     haskey(task, "sweep") || error("load_mist_config: missing required [sweep] section")
-    sweep = _parse_sweep_section(task["sweep"])
+    level_key = photon === nothing ? :transmission_amp : :n_photon
+    sweep = _parse_sweep_section(task["sweep"], level_key)
+
+    # A slope ramp lasts n_photon / slope: the largest swept n_photon must fit in Du.
+    if photon !== nothing && photon.slope !== nothing
+        n_max = maximum(p.n_photon for p in expand_sweep(sweep))
+        n_max / photon.slope <= photon.Du ||
+            error("load_mist_config: [photon] slope = $(photon.slope) photons/ns ramps " *
+                  "n_photon = $n_max in $(n_max / photon.slope) ns, longer than Du = $(photon.Du)")
+    end
 
     return (; metadata, qubit, resonator, coupling, drive, waveguide,
-              floquet, pulse, time = time_params, sweep)
+              floquet, pulse, photon, time = time_params, sweep)
 end
 
 """
@@ -1309,12 +1375,14 @@ function _axis_values(spec, name::AbstractString)
 end
 
 """
-    _parse_sweep_section(sw::Dict) → NamedTuple
+    _parse_sweep_section(sw::Dict, level_key::Symbol) → NamedTuple
 
 Internal helper: validate and shape the `[sweep]` section into
-`(mode, overwrite_policy, grid, list)`.
+`(mode, overwrite_policy, level_key, grid, list)`. `level_key` is the name
+of the second axis next to `n_g`: `:transmission_amp` (n(t) solved from the
+drive) or `:n_photon` (n(t) given by `[photon]`).
 """
-function _parse_sweep_section(sw::Dict)
+function _parse_sweep_section(sw::Dict, level_key::Symbol)
     mode = String(get(sw, "mode", "grid"))
     mode in ("grid", "list") ||
         error("sweep.mode must be \"grid\" or \"list\"; got \"$mode\"")
@@ -1323,33 +1391,46 @@ function _parse_sweep_section(sw::Dict)
     overwrite_policy in ("ask", "skip", "force") ||
         error("sweep.overwrite_policy must be \"ask\", \"skip\", or \"force\"; got \"$overwrite_policy\"")
 
+    lk = String(level_key)
+    other, why = level_key == :n_photon ?
+        ("transmission_amp", "[photon] is set, so the second axis is n_photon") :
+        ("n_photon", "n_photon needs a [photon] block; without it the second axis is transmission_amp")
+
     grid = nothing
     list = nothing
 
     if mode == "grid"
         haskey(sw, "grid") || error("sweep.mode = \"grid\" requires [sweep.grid] section")
         g = sw["grid"]
-        haskey(g, "n_g")              || error("sweep.grid: missing n_g axis")
-        haskey(g, "transmission_amp") || error("sweep.grid: missing transmission_amp axis")
-        grid = (
-            n_g              = _parse_axis(g["n_g"]),
-            transmission_amp = _parse_axis(g["transmission_amp"]),
-        )
+        haskey(g, other)  && error("sweep.grid: unexpected $other axis ($why)")
+        haskey(g, "n_g")  || error("sweep.grid: missing n_g axis")
+        haskey(g, lk)     || error("sweep.grid: missing $lk axis")
+        level_axis = _parse_axis(g[lk])
+        level_key == :n_photon && _check_nonnegative_axis(level_axis, "sweep.grid.n_photon")
+        grid = NamedTuple{(:n_g, level_key)}((_parse_axis(g["n_g"]), level_axis))
     else  # list
         haskey(sw, "list") || error("sweep.mode = \"list\" requires [[sweep.list]] entries")
         raw = sw["list"]
         raw isa AbstractVector || error("sweep.list must be an array of tables ([[sweep.list]])")
-        pts = NamedTuple{(:n_g, :transmission_amp), Tuple{Float64, Float64}}[]
+        pts = NamedTuple{(:n_g, level_key), Tuple{Float64, Float64}}[]
         for (i, p) in enumerate(raw)
-            haskey(p, "n_g")              || error("sweep.list entry $i: missing n_g")
-            haskey(p, "transmission_amp") || error("sweep.list entry $i: missing transmission_amp")
-            push!(pts, (n_g = Float64(p["n_g"]),
-                        transmission_amp = Float64(p["transmission_amp"])))
+            haskey(p, other) && error("sweep.list entry $i: unexpected $other ($why)")
+            haskey(p, "n_g") || error("sweep.list entry $i: missing n_g")
+            haskey(p, lk)    || error("sweep.list entry $i: missing $lk")
+            level = Float64(p[lk])
+            level_key == :n_photon && level < 0 &&
+                error("sweep.list entry $i: n_photon must be >= 0; got $level")
+            push!(pts, NamedTuple{(:n_g, level_key)}((Float64(p["n_g"]), level)))
         end
         list = pts
     end
 
-    return (; mode, overwrite_policy, grid, list)
+    return (; mode, overwrite_policy, level_key, grid, list)
+end
+
+function _check_nonnegative_axis(ax, name)
+    vals = ax.kind == :range ? (ax.min, ax.max) : ax.values
+    all(>=(0), vals) || error("$name must be >= 0; got $vals")
 end
 
 """
@@ -1379,31 +1460,31 @@ end
 """
     expand_sweep(sweep) → Vector{NamedTuple}
 
-Materialize the `(n_g, transmission_amp)` points implied by `sweep`.
+Materialize the `(n_g, <level>)` points implied by `sweep`, where `<level>`
+is `sweep.level_key` (`transmission_amp` or `n_photon`).
 
 - `grid` mode: Cartesian product over the two axes. Each entry carries
-  `(n_g, transmission_amp, ng_idx, amp_idx)` (1-based indices into the
-  original axes) so callers can index multidimensional output arrays
-  without extra bookkeeping.
-- `list` mode: one entry per `[[sweep.list]]` row, with `(n_g,
-  transmission_amp, point_idx)` (1-based).
+  `(n_g, <level>, ng_idx, amp_idx)` (1-based indices into the original
+  axes; `amp_idx` indexes the level axis) so callers can index
+  multidimensional output arrays without extra bookkeeping.
+- `list` mode: one entry per `[[sweep.list]]` row, with `(n_g, <level>,
+  point_idx)` (1-based).
 
 The result is a flat vector — the orchestrator can iterate it directly,
 group by `n_g` for Stage A reuse, etc.
 """
 function expand_sweep(sweep)
+    lk = sweep.level_key
     if sweep.mode == "grid"
-        ng_axis  = _materialize_axis(sweep.grid.n_g)
-        amp_axis = _materialize_axis(sweep.grid.transmission_amp)
+        ng_axis    = _materialize_axis(sweep.grid.n_g)
+        level_axis = _materialize_axis(getproperty(sweep.grid, lk))
         out = NamedTuple[]
-        for (i, ng) in enumerate(ng_axis), (j, amp) in enumerate(amp_axis)
-            push!(out, (n_g = ng, transmission_amp = amp,
-                        ng_idx = i, amp_idx = j))
+        for (i, ng) in enumerate(ng_axis), (j, level) in enumerate(level_axis)
+            push!(out, NamedTuple{(:n_g, lk, :ng_idx, :amp_idx)}((ng, level, i, j)))
         end
         return out
     elseif sweep.mode == "list"
-        return [(n_g = p.n_g, transmission_amp = p.transmission_amp,
-                 point_idx = i)
+        return [NamedTuple{(:n_g, lk, :point_idx)}((p.n_g, getproperty(p, lk), i))
                 for (i, p) in enumerate(sweep.list)]
     else
         error("unknown sweep.mode \"$(sweep.mode)\"")

@@ -210,6 +210,14 @@ Sections and the non-obvious keys:
 - `[pulse]` (Stage B, optional — drop the whole block to fall back to a constant
   cavity drive). GOTCHA: the shape key here is `shape`, not `pulse_shape`
   (`"Square" | "TwoStep" | "ThreeStep"`), with a nested `[pulse.timing]`.
+- `[photon]` (Stage B, optional, mutually exclusive with `[pulse]`): give
+  n(t) directly instead of solving it from the drive. `shape = "Square"`
+  (only), flat `ti` / `Du` (ns), optional `rise` (ns, linear ramp of n(t)
+  per edge, default 0 = instantaneous) or `slope` (photons/ns, ramp time
+  `n_photon / slope` per point; not both); window = `[time].stop_time`. The second
+  sweep axis then becomes `n_photon` (plateau photon number) instead of
+  `transmission_amp` — `cfg.sweep.level_key` says which; storage names
+  follow it (`*_n_<…>` folders, `n_photon` attrs, `n_photon_axis`).
 - `[time]` (required): `stop_time`, `period_multiplier`.
 - `[sweep]` (required): `mode = "grid" | "list"`, `overwrite_policy = "ask" |
   "skip" | "force"`. Grid axes are `{ min, max, length }` tables under

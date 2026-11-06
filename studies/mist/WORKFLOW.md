@@ -45,16 +45,40 @@ cfg.drive             # omega_d, amplitude
 cfg.waveguide         # kappa_c
 cfg.floquet           # method, reference, charge_amp_step, n_steps / M_replicas
 cfg.pulse             # PulseShapeParams kwargs, or nothing
+cfg.photon            # (shape, ti, Du) of a directly given n(t), or nothing
 cfg.time              # stop_time, period_multiplier
-cfg.sweep             # mode, overwrite_policy, grid?, list?
+cfg.sweep             # mode, overwrite_policy, level_key, grid?, list?
 ```
 
 A canonical example with every section: `task_config_example/paper_q1_v2_example.toml`.
 
+### Where n(t) comes from
+
+The transmon sees the charge drive `A_q(t) = 2 g |alpha(t)|`, so only the
+intracavity photon number `n(t) = |alpha(t)|^2` matters. Three sources:
+
+| Task block | n(t) | Second sweep axis |
+|---|---|---|
+| `[pulse]` | solved from the shaped resonator drive; `|g>` / `|e>` differ by `2 X_eff` | `transmission_amp` (drive epsilon, GHz) |
+| neither | closed-form ring-up of a constant drive, same for both inits | `transmission_amp` |
+| `[photon]` | given directly: square `n_photon` on `ti <= t < ti + Du`, 0 elsewhere, same for both inits | `n_photon` (plateau photon number) |
+
+`[photon]` and `[pulse]` are mutually exclusive. With `[photon]` the window
+is `[time].stop_time` and the drive's amplitude, `X_eff` and `kappa_c` are
+unused. The edges are instantaneous by default; `rise = <ns>` ramps n(t)
+linearly over `[ti, ti + rise]` and `[ti + Du, ti + Du + rise]` (`Du` stays
+the width at half height). `slope = <photons/ns>` in place of `rise` fixes
+the ramp rate instead, so each point ramps over `n_photon / slope` and the
+avoided crossings below the plateau are passed at the same dn/dt for every
+plateau height. Jumps and ramp kinks are given to the solver as
+`tstops`. Example: `task_config_example/paper_q1_photon_square.toml`.
+
 ### Sweep modes
 
-- **grid** — Cartesian product of `(n_g, transmission_amp)` axes. Produces
-  a single shared `floquet.h5` and a packed `summary.h5`.
+- **grid** — Cartesian product of `(n_g, <level>)` axes, where `<level>` is
+  `transmission_amp` or `n_photon` (`cfg.sweep.level_key`). Produces a
+  single shared `floquet.h5` and a packed `summary.h5` (level axis stored
+  as `<level>_axis`).
 - **list** — explicit `[[sweep.list]]` points. Produces one folder per
   point under `<task>/list/point_NNN_*/`, each carrying its own
   `floquet.h5`, `evolution.h5`, `populations.h5`, and `plots/`.
@@ -99,15 +123,15 @@ hash makes that hold by construction.
 │   ├── evolution/point_NNN_*.h5
 │   └── populations/summary.h5
 └── list/                           # list mode only
-    └── point_NNN_ng_<…>_amp_<…>/
+    └── point_NNN_ng_<…>_amp_<…>/   # ..._n_<…>/ when sweeping n_photon
         ├── floquet.h5              # per-point Floquet basis
         ├── evolution.h5
         ├── populations.h5
         └── plots/                  # PNGs from the inspect cells
 ```
 
-Per-point folder names encode `(point_idx, n_g, transmission_amp)` so a
-listing is self-documenting. See `MISTStorage.point_paths`.
+Per-point folder names encode `(point_idx, n_g, transmission_amp |
+n_photon)` so a listing is self-documenting. See `MISTStorage.point_paths`.
 
 ---
 
@@ -126,11 +150,12 @@ listing is self-documenting. See `MISTStorage.point_paths`.
   bare-state mapping at every step.
 - **Initial states**: bare transmon eigenstates `|0⟩`, `|1⟩`. Stored
   under `init_00` / `init_01` in the HDF5 files.
-- **Pulse vs constant drive**: if `[pulse]` is present in the task TOML,
-  the projection sweep simulates `|g⟩` and `|e⟩` trajectories with the
-  resonator detuned by `0` and `-2·X_eff` respectively (matches the
-  dispersive readout convention). Without `[pulse]`, both inits use a
-  single `coherent_resonator_field` from `ResonatorWaveguide`.
+- **Pulse vs constant drive vs given n(t)**: if `[pulse]` is present in
+  the task TOML, the projection sweep simulates `|g⟩` and `|e⟩`
+  trajectories with the resonator detuned by `0` and `-2·X_eff`
+  respectively (matches the dispersive readout convention). With
+  `[photon]`, both inits use the given square n(t). With neither, both
+  inits use a single `coherent_resonator_field` from `ResonatorWaveguide`.
 - **Per-point amp grid (list mode)**: each list point's `floquet.h5`
   carries only the amp range it actually needs
   (`charge_amp_grid_for_point`). Adding or editing one list entry

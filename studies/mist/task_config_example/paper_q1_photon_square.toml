@@ -1,0 +1,67 @@
+# ==========================================
+# MIST task with the photon number given directly: square n(t)
+# Loader: SimulationConfig.load_mist_config
+#
+# Instead of solving the intracavity field from a resonator drive ([pulse] or
+# constant drive), n(t) is a square: n_photon on ti <= t < ti + Du, 0 elsewhere.
+# Edges are instantaneous unless `rise` > 0 (linear ramp of n(t) per edge; Du
+# stays the width at half height), or `slope` (photons/ns) is given instead:
+# then each point ramps over n_photon / slope. Both initial states |0>, |1>
+# see the same n(t).
+# The second sweep axis is n_photon (plateau photon number), not
+# transmission_amp. The drive's omega_d still sets the charge-drive frequency;
+# its amplitude, X_eff and kappa_c are not used.
+# ==========================================
+
+[metadata]
+experiment_name = "paper_q1_photon_square"
+
+[target]
+qubit_name     = "qubit1"
+resonator_name = "res1"
+coupling_name  = "q1_r1_coupling"
+drive_name     = "res1_microwave"
+
+# Hilbert-space truncation per component (numerical convergence knobs).
+[simParams.qubit1]
+n_charge_cut = 30
+n_energy_cut = 12
+
+# -- Floquet (Stage A) -------------------------------------------------------
+[floquet]
+method          = "propagator"
+n_steps         = 1000
+reference       = "adiabatic"
+charge_amp_step = 0.0628         # GHz; upper bound 2 g sqrt(max n_photon)
+
+# -- Photon number n(t) (Stage B). Mutually exclusive with [pulse]. ----------
+[photon]
+shape = "Square"                 # only "Square"
+ti    = 0                        # turn-on start (ns)
+Du    = 4000                     # width at half height (ns)
+rise  = 0                        # linear ramp of n(t) per edge (ns); 0 = instantaneous
+# slope = 333.3                  # or: ramp rate (photons/ns); not together with rise
+
+# -- sesolve time grid; stop_time is the n(t) window --------------------------
+[time]
+stop_time         = 6000
+period_multiplier = 50
+
+# -- Sweep specification -----------------------------------------------------
+[sweep]
+mode             = "list"        # "grid" | "list"
+overwrite_policy = "ask"         # "ask" | "skip" | "force"
+
+  # Used when mode = "grid": Cartesian product of these axes.
+  [sweep.grid]
+  n_g      = { min = 0.0, max = 0.5,   length = 92 }
+  n_photon = { min = 0.0, max = 400.0, length = 21 }
+
+  # Used when mode = "list": explicit (n_g, n_photon) points.
+  [[sweep.list]]
+  n_g      = 0.0
+  n_photon = 100
+
+  [[sweep.list]]
+  n_g      = 0.25
+  n_photon = 100

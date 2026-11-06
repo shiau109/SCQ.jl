@@ -3,7 +3,7 @@ module MISTStorage
     using Printf, SHA, TOML, Dates
     using HDF5
 
-    export format_param, point_label
+    export format_param, point_label, sweep_level_key
     export device_root, task_root, task_paths, point_paths, grid_point_h5
     export params_hash, write_meta, read_meta
     export overwrite_preflight!, OverwriteDecision
@@ -47,15 +47,47 @@ module MISTStorage
     end
 
     """
-        point_label(; n_g, transmission_amp, digits = 4) -> String
+        sweep_level_key(point) -> Symbol
 
-    Filename-safe label for a single sweep point.
-
-        n_g = 0.25, amp = 0.03  ->  "ng_2p5000em01_amp_3p0000em02"
+    Name of the second sweep axis (next to `n_g`) carried by `point`, a
+    NamedTuple from `expand_sweep`: `:n_photon` when the photon number n(t)
+    is given directly (`[photon]`), else `:transmission_amp`.
     """
-    function point_label(; n_g::Real, transmission_amp::Real, digits::Int = 4)
-        return "ng_$(format_param(n_g; digits))_amp_$(format_param(transmission_amp; digits))"
+    sweep_level_key(point) = hasproperty(point, :n_photon) ? :n_photon : :transmission_amp
+
+    """
+        point_label(; n_g, transmission_amp = nothing, n_photon = nothing,
+                    digits = 4) -> String
+
+    Filename-safe label for a single sweep point. Exactly one of
+    `transmission_amp` / `n_photon` (the second sweep axis) must be given.
+
+        n_g = 0.25, transmission_amp = 0.03  ->  "ng_2p5000em01_amp_3p0000em02"
+        n_g = 0.25, n_photon = 40            ->  "ng_2p5000em01_n_4p0000ep01"
+    """
+    function point_label(; n_g::Real, transmission_amp = nothing, n_photon = nothing,
+                         digits::Int = 4)
+        (transmission_amp === nothing) == (n_photon === nothing) &&
+            error("point_label: give exactly one of transmission_amp / n_photon")
+        level = transmission_amp === nothing ?
+            "n_$(format_param(n_photon; digits))" :
+            "amp_$(format_param(transmission_amp; digits))"
+        return "ng_$(format_param(n_g; digits))_$level"
     end
+
+    function _point_label(point)
+        lk = sweep_level_key(point)
+        return point_label(; n_g = point.n_g, lk => getproperty(point, lk))
+    end
+
+    # (level attribute name => value) for the HDF5 root attrs of a point file.
+    function _level_attr(point)
+        lk = sweep_level_key(point)
+        return String(lk) => Float64(getproperty(point, lk))
+    end
+
+    # Which level attribute a point file carries (see `_level_attr`).
+    _read_level_key(attrs) = haskey(attrs, "n_photon") ? :n_photon : :transmission_amp
 
     # ═══════════════════════════════════════════════════════════════════════
     # Project-folder layout
@@ -135,12 +167,12 @@ module MISTStorage
 
     File path for one grid-mode evolution artifact. `point` is one of the
     NamedTuples returned by `expand_sweep` in grid mode (must carry
-    `ng_idx`, `amp_idx`, `n_g`, `transmission_amp`).
+    `ng_idx`, `amp_idx`, `n_g`, and `transmission_amp` or `n_photon`).
     """
     function grid_point_h5(paths, point)
         i = lpad(point.ng_idx, 3, '0')
         j = lpad(point.amp_idx, 3, '0')
-        lbl = point_label(; n_g = point.n_g, transmission_amp = point.transmission_amp)
+        lbl = _point_label(point)
         return joinpath(paths.grid_evolution_dir, "i$(i)_j$(j)_$(lbl).h5")
     end
 
@@ -148,11 +180,11 @@ module MISTStorage
         point_paths(paths, point) -> NamedTuple
 
     Per-point directory layout for list mode. `point` must carry
-    `point_idx`, `n_g`, `transmission_amp`.
+    `point_idx`, `n_g`, and `transmission_amp` or `n_photon`.
     """
     function point_paths(paths, point)
         idx = lpad(point.point_idx, 3, '0')
-        lbl = point_label(; n_g = point.n_g, transmission_amp = point.transmission_amp)
+        lbl = _point_label(point)
         root = joinpath(paths.list_root, "point_$(idx)_$(lbl)")
         return (
             point_root  = root,
@@ -460,9 +492,15 @@ module MISTStorage
     #
     #  (Detailed v3 schema documented below near the writer functions.)
     #
-    #  evolution.h5  (one per (n_g, transmission_amp) point)
-    #    /                       (attrs) params_hash, n_g, transmission_amp,
-    #                                    omega_d, ng_idx, amp_idx (or point_idx),
+    #  The second sweep axis ("level") is `transmission_amp` (n(t) solved from
+    #  the drive) or `n_photon` (n(t) given by [photon]); point files carry
+    #  whichever one the sweep used, and the grid summary names its axis
+    #  `<level>_axis`.
+    #
+    #  evolution.h5  (one per (n_g, level) point)
+    #    /                       (attrs) params_hash, n_g, transmission_amp
+    #                                    | n_photon, omega_d,
+    #                                    ng_idx, amp_idx (or point_idx),
     #                                    schema_version
     #    /times                  (n_t Float64)             -- shared sesolve grid
     #    /n_bar_g                (n_t Float64, optional)   -- |alpha_g(t)|^2
@@ -496,14 +534,14 @@ module MISTStorage
     #    (unchanged — raw states are projection-method-agnostic)
     #
     #  populations.h5  (schema mist-populations-v2)
-    #    /                       (attrs) params_hash, n_g, transmission_amp,
-    #                                    schema_version
+    #    /                       (attrs) params_hash, n_g, transmission_amp
+    #                                    | n_photon, schema_version
     #    /times, /n_bar_g, /n_bar_e
     #    /init_<II>/<ref>/floquet_pops  (n_t x n_modes Float64)
     #
     #  grid/populations/summary.h5  (schema mist-grid-summary-v2)
     #    /                       (attrs) params_hash, omega_d, schema_version
-    #    /n_g_axis, /transmission_amp_axis, /times
+    #    /n_g_axis, /transmission_amp_axis | /n_photon_axis, /times
     #    /init_<II>/n_bar        (n_ng x n_amp x n_t Float64, optional)
     #    /init_<II>/<ref>/pops   (n_ng x n_amp x n_t x n_modes Float64)
 
@@ -672,8 +710,8 @@ module MISTStorage
                         alpha_g = nothing, alpha_e = nothing)
 
     Persist sesolve trajectories for one sweep point. `point` is a NamedTuple
-    carrying `n_g`, `transmission_amp`, and either `(ng_idx, amp_idx)` (grid)
-    or `point_idx` (list). `inits` is `Dict{Int, NamedTuple}` keyed by
+    carrying `n_g`, `transmission_amp` or `n_photon`, and either
+    `(ng_idx, amp_idx)` (grid) or `point_idx` (list). `inits` is `Dict{Int, NamedTuple}` keyed by
     initial-state index (0-based), each value carrying `states::Vector`.
     `alpha_g`/`alpha_e` may be complex vectors `α(times)`.
     """
@@ -688,7 +726,7 @@ module MISTStorage
             attrs = (
                 "params_hash"      => String(params_hash),
                 "n_g"              => Float64(point.n_g),
-                "transmission_amp" => Float64(point.transmission_amp),
+                _level_attr(point),
                 "omega_d"          => Float64(omega_d),
                 "schema_version"   => _SCHEMA_EVOLUTION,
                 "ng_idx"     => hasproperty(point, :ng_idx)    ? Int(point.ng_idx)    : nothing,
@@ -722,13 +760,14 @@ module MISTStorage
     function read_evolution(path::AbstractString)
         h5open(path, "r") do f
             a = attributes(f)
-            base = (
-                params_hash      = String(read(a["params_hash"])),
-                n_g              = Float64(read(a["n_g"])),
-                transmission_amp = Float64(read(a["transmission_amp"])),
-                omega_d          = Float64(read(a["omega_d"])),
-                times            = read(f["times"]),
-            )
+            lk = _read_level_key(a)
+            base = NamedTuple{(:params_hash, :n_g, lk, :omega_d, :times)}((
+                String(read(a["params_hash"])),
+                Float64(read(a["n_g"])),
+                Float64(read(a[String(lk)])),
+                Float64(read(a["omega_d"])),
+                read(f["times"]),
+            ))
             n_bar_g = haskey(f, "n_bar_g") ? read(f["n_bar_g"]) : nothing
             n_bar_e = haskey(f, "n_bar_e") ? read(f["n_bar_e"]) : nothing
             alpha_g = haskey(f, "alpha_g_re") ?
@@ -767,7 +806,7 @@ module MISTStorage
             _set_attrs!(f, (
                 "params_hash"      => String(params_hash),
                 "n_g"              => Float64(point.n_g),
-                "transmission_amp" => Float64(point.transmission_amp),
+                _level_attr(point),
                 "schema_version"   => _SCHEMA_POPULATIONS,
             ))
             f["times"] = collect(Float64, times)
@@ -806,15 +845,17 @@ module MISTStorage
                 end
                 inits[idx] = (floquet_pops = pops,)
             end
-            return (
-                params_hash      = String(read(a["params_hash"])),
-                n_g              = Float64(read(a["n_g"])),
-                transmission_amp = Float64(read(a["transmission_amp"])),
-                times            = read(f["times"]),
-                n_bar_g          = haskey(f, "n_bar_g") ? read(f["n_bar_g"]) : nothing,
-                n_bar_e          = haskey(f, "n_bar_e") ? read(f["n_bar_e"]) : nothing,
-                inits            = inits,
-            )
+            lk = _read_level_key(a)
+            return NamedTuple{(:params_hash, :n_g, lk, :times,
+                               :n_bar_g, :n_bar_e, :inits)}((
+                String(read(a["params_hash"])),
+                Float64(read(a["n_g"])),
+                Float64(read(a[String(lk)])),
+                read(f["times"]),
+                haskey(f, "n_bar_g") ? read(f["n_bar_g"]) : nothing,
+                haskey(f, "n_bar_e") ? read(f["n_bar_e"]) : nothing,
+                inits,
+            ))
         end
     end
 
@@ -822,19 +863,22 @@ module MISTStorage
 
     """
         write_grid_summary(path; params_hash, omega_d,
-                           n_g_axis, transmission_amp_axis, times,
+                           n_g_axis, level_key, level_axis, times,
                            pops_by_init, n_bar_by_init = nothing)
 
-    Schema `mist-grid-summary-v2`. `pops_by_init` is
+    Schema `mist-grid-summary-v2`. `level_key` is the second sweep axis
+    (`:transmission_amp` or `:n_photon`); `level_axis` is stored as
+    `<level_key>_axis`. `pops_by_init` is
     `Dict{Int, Dict{String, Array{Float64,4}}}` (init_idx -> reference name
-    -> 4-D `(n_ng, n_amp, n_t, n_modes)` array). Optional `n_bar_by_init` is
-    `Dict{Int, Array{Float64,3}}` of shape `(n_ng, n_amp, n_t)` and is
+    -> 4-D `(n_ng, n_level, n_t, n_modes)` array). Optional `n_bar_by_init`
+    is `Dict{Int, Array{Float64,3}}` of shape `(n_ng, n_level, n_t)` and is
     reference-independent.
     """
     function write_grid_summary(path::AbstractString; params_hash::AbstractString,
                                 omega_d::Real,
                                 n_g_axis::AbstractVector,
-                                transmission_amp_axis::AbstractVector,
+                                level_key::Symbol,
+                                level_axis::AbstractVector,
                                 times::AbstractVector,
                                 pops_by_init::AbstractDict,
                                 n_bar_by_init = nothing)
@@ -845,9 +889,9 @@ module MISTStorage
                 "omega_d"        => Float64(omega_d),
                 "schema_version" => _SCHEMA_SUMMARY,
             ))
-            f["n_g_axis"]              = collect(Float64, n_g_axis)
-            f["transmission_amp_axis"] = collect(Float64, transmission_amp_axis)
-            f["times"]                 = collect(Float64, times)
+            f["n_g_axis"]               = collect(Float64, n_g_axis)
+            f["$(level_key)_axis"]      = collect(Float64, level_axis)
+            f["times"]                  = collect(Float64, times)
             for (i, pops_by_ref) in pops_by_init
                 gname = "init_" * lpad(Int(i), 2, '0')
                 g = create_group(f, gname)
@@ -867,7 +911,8 @@ module MISTStorage
         read_grid_summary(path) -> NamedTuple
 
     `inits[i].pops` is a `Dict{String, Array{Float64,4}}` keyed by reference
-    name.
+    name. The level axis comes back under its stored name
+    (`transmission_amp_axis` or `n_photon_axis`); `level_key` says which.
     """
     function read_grid_summary(path::AbstractString)
         h5open(path, "r") do f
@@ -888,14 +933,17 @@ module MISTStorage
                     n_bar = haskey(g, "n_bar") ? read(g["n_bar"]) : nothing,
                 )
             end
-            return (
-                params_hash           = String(read(a["params_hash"])),
-                omega_d               = Float64(read(a["omega_d"])),
-                n_g_axis              = read(f["n_g_axis"]),
-                transmission_amp_axis = read(f["transmission_amp_axis"]),
-                times                 = read(f["times"]),
-                inits                 = inits,
-            )
+            lk = haskey(f, "n_photon_axis") ? :n_photon : :transmission_amp
+            return NamedTuple{(:params_hash, :omega_d, :n_g_axis, :level_key,
+                               Symbol(lk, "_axis"), :times, :inits)}((
+                String(read(a["params_hash"])),
+                Float64(read(a["omega_d"])),
+                read(f["n_g_axis"]),
+                lk,
+                read(f["$(lk)_axis"]),
+                read(f["times"]),
+                inits,
+            ))
         end
     end
 

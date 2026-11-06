@@ -5,7 +5,8 @@ module MISTSemiclassical
     export lab_frame_simulation, analyze_floquet_evolution
 
     """
-        lab_frame_simulation(H_static, charge_op, ψ₀, t_list, omega_d, charge_drive_amp)
+        lab_frame_simulation(H_static, charge_op, ψ₀, t_list, omega_d, charge_drive_amp;
+                             tstops = Float64[])
 
     Lab-frame Schrödinger evolution under
 
@@ -16,13 +17,17 @@ module MISTSemiclassical
     already include the factor `2g` mapping cavity coherent amplitude |α(t)|
     to the charge-line drive (e.g.
     `A_q = t -> 2 * coupling.g * abs(alpha(t))`).
+
+    `tstops` are times the ODE solver must step onto, e.g. the edges of a
+    discontinuous `charge_drive_amp`.
     """
     function lab_frame_simulation(H_static, charge_op, initial_state, t_list,
-                                   omega_d::Real, charge_drive_amp)
+                                   omega_d::Real, charge_drive_amp;
+                                   tstops = Float64[])
         coeff(p, t) = charge_drive_amp(t) * cos(omega_d * t)
         H_driving = QobjEvo(charge_op, coeff)
         sesolve(H_static + H_driving, initial_state, t_list;
-                progress_bar = false, maxiters = 1e7)
+                progress_bar = false, maxiters = 1e7, tstops = tstops)
     end
 
     """

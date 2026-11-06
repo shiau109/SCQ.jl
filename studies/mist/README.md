@@ -15,7 +15,8 @@ mist/
 ├── run_mist.ipynb  # interactive compute entry (same workflow)
 ├── plot_mist.ipynb # interactive export entry
 ├── WORKFLOW.md     # detailed pipeline notes
-├── task_config_example/  # richer task TOMLs (paper_q1_*); canonical: paper_q1_v2_example.toml
+├── task_config_example/  # richer task TOMLs (paper_q1_*); canonical: paper_q1_v2_example.toml;
+│                         #   paper_q1_photon_square.toml gives n(t) directly (square)
 └── example/        # bundled sample case directory (env-check / template)
     ├── device_config.toml
     └── task_config.toml
