@@ -8,7 +8,7 @@
 
 **SCQ.jl** (Superconducting Circuit Quantum) is a Julia-based simulation toolkit for **transmon qubits** and **circuit QED** systems. The author is a PhD student in quantum computing / superconducting qubit physics.
 
-> Cross-repo terminology (Experiment / probe / estimator / **model**) is defined in `D:\github\SCQO\CLAUDE.md` → Terminology. SCQ.jl is the **simulation / model** side: it builds the physics **models** that scqat's estimators fit and that a simulated probe runs forward.
+> Cross-repo terminology (Experiment / probe / estimator / **model**) is defined in SCQO's `CLAUDE.md` → Terminology (SCQO lives on the lab server RCCI_2F, `~/dev/SCQO`, not on this PC). SCQ.jl is the **simulation / model** side: it builds the physics **models** that scqat's estimators fit and that a simulated probe runs forward.
 
 ### Primary Research Targets
 
@@ -266,7 +266,7 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
 - **Tweaking TOML configs (no Revise needed)** -- configs are data, re-read on
   every `main()` call:
   ```julia
-  julia> import Pkg; Pkg.activate("D:/github/SCQ.jl"); using SCQ
+  julia> import Pkg; Pkg.activate("D:/project/scq_knowledge/SCQ.jl"); using SCQ
   julia> include("studies/transmon_spectrum/run.jl")   # first call compiles
   julia> @time main("D:/cases/my_case")   # edit task_config.toml; rerun = instant
   ```
