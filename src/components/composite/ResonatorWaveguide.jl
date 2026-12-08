@@ -15,31 +15,44 @@
         kappa_c::Float64 = 0.0       # External coupling rate (GHz)
     end
 
-    """
-        amp_func(wg_phys, drive_phys, t)
+    # The three helpers below assume a RESONANT drive (Delta = 0) and decay at the
+    # total rate kappa = kappa_c + kappa_i, the rate `coherent_resonator_field`
+    # and `shaped_readout_field` use. `kappa_i` is a keyword (default 0) because
+    # it lives on `ResonatorPhyParams`, not on the waveguide: pass
+    # `kappa_i = res_phys.kappa_i` whenever it is nonzero, or the photon number
+    # disagrees with those fields by (kappa_c / kappa)^2.
 
-    Amplitude function with exponential ramp-up (uses kappa_c from waveguide).
     """
-    function amp_func(wg_phys::ResonatorWaveguidePhyParams, drive_phys, t::Float64)
-        return drive_phys.amplitude * (1 - exp(-wg_phys.kappa_c * t / 2.0))
+        amp_func(wg_phys, drive_phys, t; kappa_i = 0.0)
+
+    Drive amplitude times the resonant ring-up envelope `1 - exp(-kappa t / 2)`,
+    `kappa = kappa_c + kappa_i`.
+    """
+    function amp_func(wg_phys::ResonatorWaveguidePhyParams, drive_phys, t::Float64;
+                      kappa_i::Real = 0.0)
+        return drive_phys.amplitude * (1 - exp(-(wg_phys.kappa_c + kappa_i) * t / 2.0))
     end
 
     """
-        photon_to_resonator_drive_amp(n_photon, wg_phys)
+        photon_to_resonator_drive_amp(n_photon, wg_phys; kappa_i = 0.0)
 
-    Convert target photon number to required drive amplitude (uses kappa_c).
+    Drive amplitude whose resonant steady state holds `n_photon` photons:
+    `sqrt(n_photon) * kappa / 2`, `kappa = kappa_c + kappa_i`.
     """
-    function photon_to_resonator_drive_amp(n_photon::Real, wg_phys::ResonatorWaveguidePhyParams)
-        return sqrt(n_photon) * wg_phys.kappa_c / 2.0
+    function photon_to_resonator_drive_amp(n_photon::Real, wg_phys::ResonatorWaveguidePhyParams;
+                                           kappa_i::Real = 0.0)
+        return sqrt(n_photon) * (wg_phys.kappa_c + kappa_i) / 2.0
     end
 
     """
-        resonator_drive_amp_to_photon(wg_phys, drive_phys)
+        resonator_drive_amp_to_photon(wg_phys, drive_phys; kappa_i = 0.0)
 
-    Convert applied drive amplitude to steady-state photon number.
+    Resonant steady-state photon number of a drive: `(2 epsilon / kappa)^2`,
+    `kappa = kappa_c + kappa_i`.
     """
-    function resonator_drive_amp_to_photon(wg_phys::ResonatorWaveguidePhyParams, drive_phys)
-        return (2.0 * drive_phys.amplitude / wg_phys.kappa_c)^2
+    function resonator_drive_amp_to_photon(wg_phys::ResonatorWaveguidePhyParams, drive_phys;
+                                           kappa_i::Real = 0.0)
+        return (2.0 * drive_phys.amplitude / (wg_phys.kappa_c + kappa_i))^2
     end
 
     """
@@ -47,15 +60,19 @@
 
     Closed-form intracavity coherent-state amplitude alpha(t) for a driven, lossy
     resonator under the SCQ.jl direct-drive convention
-    `da/dt = -i Delta a - (kappa_c/2) a - i epsilon`,
-    where `Delta = omega_r - omega_d` and `epsilon = drive_phys.amplitude`. Returns
-    the complex field alpha at time `t`, given initial value `a_0` at `t = 0`.
-    The decay rate kappa_c is taken from `wg_phys::ResonatorWaveguidePhyParams`.
+    `da/dt = -i Delta a - (kappa/2) a - i epsilon`,
+    where `Delta = omega_r - omega_d`, `epsilon = drive_phys.amplitude` and the
+    total decay rate `kappa = kappa_c + kappa_i` (external `kappa_c` from
+    `wg_phys::ResonatorWaveguidePhyParams`, internal `kappa_i` from `res_phys`).
+    Returns the complex field alpha at time `t`, given initial value `a_0` at
+    `t = 0`. Same decay as `shaped_readout_field`, whose Square pulse reproduces
+    this trajectory.
     """
     function coherent_resonator_field(res_phys, wg_phys::ResonatorWaveguidePhyParams,
                                        drive_phys, t::Real, a_0::Number=0.0)
         Delta = res_phys.omega - drive_phys.omega_d
-        Gamma = (wg_phys.kappa_c / 2.0) + (im * Delta)
+        kappa = wg_phys.kappa_c + res_phys.kappa_i
+        Gamma = (kappa / 2.0) + (im * Delta)
         alpha_ss = (-im * drive_phys.amplitude) / Gamma
         return alpha_ss + (a_0 - alpha_ss) * exp(-Gamma * t)
     end

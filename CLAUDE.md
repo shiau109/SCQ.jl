@@ -205,7 +205,8 @@ Sections and the non-obvious keys:
   coupling / drive components; `[simParams.<qubit>]` carries `n_charge_cut` /
   `n_energy_cut`.
 - `[floquet]` (Stage A, required): `method = "propagator" | "Shirley"`
-  (`n_steps` propagator-only, `M_replicas` Shirley-only); `reference =
+  (`M_replicas` Shirley-only; `n_steps` is parsed and hashed but unused -- the
+  propagator integrates one period with adaptive `sesolve`); `reference =
   "adiabatic" | "bare"`; `charge_amp_step` (GHz).
 - `[pulse]` (Stage B, optional — drop the whole block to fall back to a constant
   cavity drive). GOTCHA: the shape key here is `shape`, not `pulse_shape`
@@ -218,7 +219,8 @@ Sections and the non-obvious keys:
   sweep axis then becomes `n_photon` (plateau photon number) instead of
   `transmission_amp` — `cfg.sweep.level_key` says which; storage names
   follow it (`*_n_<…>` folders, `n_photon` attrs, `n_photon_axis`).
-- `[time]` (required): `stop_time`, `period_multiplier`.
+- `[time]` (required): `stop_time`, `period_multiplier` (positive integer:
+  samples fall on whole drive periods, where the Floquet projection is valid).
 - `[sweep]` (required): `mode = "grid" | "list"`, `overwrite_policy = "ask" |
   "skip" | "force"`. Grid axes are `{ min, max, length }` tables under
   `[sweep.grid]`; list points are `[[sweep.list]]` entries.
@@ -322,11 +324,15 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   `type = "waveguide"` and a single `target = "<resonator_name>"` in the
   device TOML.
 - **Key functions:**
-  - `amp_func(wg, drive, t)` — amplitude with exponential ramp-up.
-  - `photon_to_resonator_drive_amp(n, wg)` / `resonator_drive_amp_to_photon(wg, drive)`.
+  - `amp_func(wg, drive, t; kappa_i=0)` — amplitude with exponential ramp-up.
+  - `photon_to_resonator_drive_amp(n, wg; kappa_i=0)` /
+    `resonator_drive_amp_to_photon(wg, drive; kappa_i=0)`. All three assume a
+    resonant drive and decay at `κ_c + kappa_i`: pass `kappa_i = res.kappa_i`
+    when it is nonzero, or they disagree with the two field functions below.
   - `coherent_resonator_field(res, wg, drive, t, a_0=0.0)` — closed-form α(t)
     for constant drive (SCQ.jl direct-drive convention
-    `ȧ = -i Δ a - (κ_c/2) a - i ε`).
+    `ȧ = -i Δ a - (κ/2) a - i ε`, total `κ = κ_c + κ_i`, same as
+    `shaped_readout_field`).
   - `shaped_readout_field(res, wg, drive, pulse)` — single-trajectory
     intracavity α/n for `:Square`/`:TwoStep`/`:ThreeStep` pulses with optional
     amplitude+phase correction. Returns `(t, a, n, pulse_timeamp, ti, tf)`.
@@ -349,12 +355,14 @@ quickly, keep ONE warm Julia session and call the study's `main(case)`. Each
   multiply by `g` for the full `H_int`).
 
 ### `QR_coupling/Semiclassical.jl`
-- **No struct** — uses `TransmonResonatorPhyParams`, `DrivingPhyParams`, `ResonatorPhyParams` from component modules.
+- Module `MISTSemiclassical`; no struct.
 - **Key functions:**
-  - `lab_frame_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → time-dependent Schrödinger evolution
-  - `rwa_simulation(H, charge_op, ψ₀, t_list, coupling, drive, alpha_func)` → RWA evolution
-  - `analyze_adiabatic_evolution(sol, H, H_drive, coupling, drive, alpha_func)` → dressed-state population tracking
-  - `get_RWA_dressed_states(...)` → instantaneous eigenstates with adiabatic sorting
+  - `lab_frame_simulation(H, charge_op, ψ₀, t_list, omega_d, charge_drive_amp; tstops)`
+    → lab-frame `sesolve` under `H + A_q(t) cos(omega_d t) charge_op`, where
+    `charge_drive_amp = t -> 2 g |alpha(t)|` (the phase of alpha is not used)
+  - `analyze_floquet_evolution(sol, tracked_modes, amp_d_grid, charge_drive_amp)`
+    → populations of the tracked Floquet modes at the amp-grid point nearest
+    `A_q(t)`; valid at whole drive periods (the modes are those of U(T, 0))
 
 ### `Floquet.jl`
 - **Structs:** `FloquetPhyParams` (omega_d, amp_d), `FloquetSimParams` (M_floquet)

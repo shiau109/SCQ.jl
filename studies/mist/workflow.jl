@@ -13,7 +13,7 @@ module MISTOrchestrator
                 # propagator_track_spectrum[_bare], floquet_propagator, task_paths, ...
 
     export build_physics, max_drive_amp_for_sweep, charge_amp_grid_for_sweep
-    export charge_amp_grid_for_point
+    export charge_amp_grid_for_point, mist_time_grid
     export compute_floquet_basis, run_projection_sweep, run_mist_task
     export mist_params_hash, floquet_params_hash, floquet_params_hash_grid
 
@@ -95,11 +95,31 @@ module MISTOrchestrator
     end
 
     # =====================================================================
+    # Time grid
+    # =====================================================================
+
+    """
+        mist_time_grid(cfg, phys) -> Vector{Float64}
+
+    Sample times `0 : T * period_multiplier : stop_time` with `T = 2pi/omega_d`.
+    `stop_time` is the pulse duration with `[pulse]`, else `[time].stop_time`.
+    Every sample is a whole number of drive periods (the loader requires an
+    integer `period_multiplier`): the propagator Floquet modes are those of
+    U(T, 0), so projecting onto them is only valid at t = m T.
+    """
+    function mist_time_grid(cfg, phys)
+        stop_time = phys.has_pulse ? phys.pulse.time : cfg.time.stop_time
+        T_period  = 2π / phys.drive.omega_d
+        return collect(range(0.0, step = T_period * cfg.time.period_multiplier,
+                             stop = float(stop_time)))
+    end
+
+    # =====================================================================
     # Per-point intracavity field & maximum drive amplitude
     # =====================================================================
 
     """
-        max_alpha_for_point(phys, point) -> Float64
+        max_alpha_for_point(phys, point, t_list) -> Float64
 
     Maximum |alpha(t)| over the simulation window for a single sweep point.
 
@@ -107,9 +127,12 @@ module MISTOrchestrator
     Otherwise the point's `transmission_amp` overrides `phys.drive.amplitude`.
     In the pulse branch, both `|g>` and `|e>` trajectories (resonator omega
     shifted by `0` / `-2*X_eff`) are evaluated and the larger maximum is
-    returned.
+    returned. For a constant drive the maximum is taken over `t_list`, the
+    times the projection samples: a detuned drive rings up with an overshoot
+    above the steady state (up to 2x in |alpha|), and a short window may end
+    before steady state.
     """
-    function max_alpha_for_point(phys, point)
+    function max_alpha_for_point(phys, point, t_list)
         phys.has_photon && return sqrt(float(point.n_photon))
         drive_pt = DrivingPhyParams(omega_d   = phys.drive.omega_d,
                                     amplitude = point.transmission_amp)
@@ -123,52 +146,62 @@ module MISTOrchestrator
             L_e = shaped_readout_field(res_e, phys.waveguide, drive_pt, phys.pulse)
             return max(maximum(abs, L_g.a), maximum(abs, L_e.a))
         else
-            # Closed-form steady state under the ramp-up convention; sampled at
-            # t = 10/kappa_c, well into steady state.
-            t_ss = 10.0 / phys.waveguide.kappa_c
-            return abs(coherent_resonator_field(phys.resonator, phys.waveguide,
-                                                drive_pt, t_ss))
+            return maximum(t -> abs(coherent_resonator_field(phys.resonator,
+                                                             phys.waveguide,
+                                                             drive_pt, t)),
+                           t_list)
         end
     end
 
     """
-        max_drive_amp_for_sweep(phys, points) -> Float64
+        max_drive_amp_for_sweep(phys, points, t_list) -> Float64
 
     Maximum charge-basis drive amplitude `2*g*max_t|alpha(t)|` over the entire
     expanded sweep (option (a) policy: a single grid is used for every n_g).
+    `t_list` is the projection time grid (`mist_time_grid`).
     """
-    function max_drive_amp_for_sweep(phys, points)
+    function max_drive_amp_for_sweep(phys, points, t_list)
         max_alpha = 0.0
         for p in points
-            max_alpha = max(max_alpha, max_alpha_for_point(phys, p))
+            max_alpha = max(max_alpha, max_alpha_for_point(phys, p, t_list))
         end
         return photon_to_charge_drive_amp(max_alpha^2, phys.coupling.g)
     end
 
-    """
-        charge_amp_grid_for_sweep(phys, points, charge_amp_step) -> AbstractRange
-
-    Uniform grid `0 : charge_amp_step : max_drive_amp`. Always starts at 0
-    (the bare-reference anchor) and includes at least one point.
-    """
-    function charge_amp_grid_for_sweep(phys, points, charge_amp_step::Real)
-        Amax = max_drive_amp_for_sweep(phys, points)
-        Amax <= 0 && return range(0.0, step = float(charge_amp_step), length = 1)
-        return range(0.0, step = float(charge_amp_step), stop = float(Amax))
+    # Uniform grid 0 : step : ceil(Amax / step) * step. The projection picks the
+    # nearest grid point to A_q(t), so the grid must reach past Amax: stopping
+    # at the last step below Amax leaves the top samples up to a whole step
+    # away from any grid point. The 1e-9 keeps an Amax that is a multiple of
+    # the step (up to rounding) from gaining an extra point.
+    function _charge_amp_grid(Amax::Real, step::Real)
+        step = float(step)
+        Amax <= 0 && return range(0.0, step = step, length = 1)
+        return range(0.0, step = step, length = ceil(Int, Amax / step - 1e-9) + 1)
     end
 
     """
-        charge_amp_grid_for_point(phys, point, charge_amp_step) -> AbstractRange
+        charge_amp_grid_for_sweep(phys, points, charge_amp_step, t_list) -> AbstractRange
+
+    Uniform grid `0 : charge_amp_step : A`, with `A` the first grid point at
+    or above `max_drive_amp`, so every `A_q(t)` is within half a step of a
+    grid point. Always starts at 0 (the bare-reference anchor).
+    """
+    function charge_amp_grid_for_sweep(phys, points, charge_amp_step::Real, t_list)
+        return _charge_amp_grid(max_drive_amp_for_sweep(phys, points, t_list),
+                                charge_amp_step)
+    end
+
+    """
+        charge_amp_grid_for_point(phys, point, charge_amp_step, t_list) -> AbstractRange
 
     Per-point uniform grid sized for that point's `2*g*max_t|alpha(t)|`. Used
     by list-mode `compute_floquet_basis` so each point's `floquet.h5`
     carries only the amp range it actually needs.
     """
-    function charge_amp_grid_for_point(phys, point, charge_amp_step::Real)
-        Amax = photon_to_charge_drive_amp(max_alpha_for_point(phys, point)^2,
+    function charge_amp_grid_for_point(phys, point, charge_amp_step::Real, t_list)
+        Amax = photon_to_charge_drive_amp(max_alpha_for_point(phys, point, t_list)^2,
                                           phys.coupling.g)
-        Amax <= 0 && return range(0.0, step = float(charge_amp_step), length = 1)
-        return range(0.0, step = float(charge_amp_step), stop = float(Amax))
+        return _charge_amp_grid(Amax, charge_amp_step)
     end
 
     # =====================================================================
@@ -222,14 +255,15 @@ module MISTOrchestrator
     per-point file). Depends only on:
       - qubit `Ec`, `Ej`, and `simParams` truncations
       - `drive.omega_d`
-      - the eigenbasis-affecting subset of `floquet`
-        (method / charge_amp_step / M_replicas / n_steps; **not** `reference`)
+      - the Floquet subset of `floquet` (method / charge_amp_step /
+        M_replicas / n_steps, plus the sorted set of `reference` names)
       - the `n_g` value
       - the realized `amp_grid`
 
-    Independent of pulse, time grid, dispersive shift, **and projection
-    reference** — switching `reference = "bare" <-> "adiabatic"` reuses the
-    same cached file.
+    Independent of pulse, time grid and dispersive shift, except through
+    `amp_grid`. The reference set IS hashed: `floquet.h5` stores label tracks
+    only for the references it was computed with, so adding one must
+    recompute (reordering the list does not).
     """
     function floquet_params_hash(cfg, n_g, amp_grid)
         return params_hash(
@@ -309,13 +343,14 @@ module MISTOrchestrator
         points = expand_sweep(cfg.sweep)
         paths  = task_paths(data_root, device_name, task_name)
         broad_phash = mist_params_hash(cfg)
+        t_list = mist_time_grid(cfg, phys)   # sizes the amp grid (constant drive)
 
         if cfg.sweep.mode == "grid"
-            return _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash;
-                                               device_name, task_name, verbose)
+            return _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash,
+                                               t_list; device_name, task_name, verbose)
         else
-            return _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash;
-                                               device_name, task_name, verbose)
+            return _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash,
+                                               t_list; device_name, task_name, verbose)
         end
     end
 
@@ -448,10 +483,28 @@ module MISTOrchestrator
             ref => _select_reference(r, ref) for ref in references)
     end
 
+    # Amp grid to pair with the modes of a kept floquet.h5 (cache hit, or a hash
+    # mismatch kept under "skip"/"ask"): the grid stored beside those modes,
+    # never the one this run would build. They differ when the step, the sweep
+    # or the grid rule changed, and a mismatched pair either indexes past the
+    # stored modes or projects onto the wrong amplitude without an error.
+    function _cached_amp_grid(path, data, wanted)
+        stored = collect(Float64, data.charge_amp_grid)
+        if stored != collect(Float64, wanted)
+            @warn("kept floquet.h5 was computed on a different amp grid; projecting " *
+                  "onto its stored grid (samples above its top use its last point). " *
+                  "Rerun with overwrite_policy = \"force\" to rebuild it.",
+                  path, n_stored = length(stored), top_stored = last(stored),
+                  n_wanted = length(wanted), top_wanted = last(wanted))
+        end
+        return stored
+    end
+
     # ---- Grid mode: one shared floquet.h5 ---------------------------------
-    function _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash;
+    function _compute_floquet_basis_grid(cfg, phys, points, paths, broad_phash, t_list;
                                          device_name, task_name, verbose)
-        amp_grid = charge_amp_grid_for_sweep(phys, points, cfg.floquet.charge_amp_step)
+        amp_grid = charge_amp_grid_for_sweep(phys, points, cfg.floquet.charge_amp_step,
+                                             t_list)
         max_drive_amp = isempty(amp_grid) ? 0.0 : last(amp_grid)
         unique_ngs = _unique_ngs(points)
         narrow_phash = floquet_params_hash_grid(cfg,
@@ -474,6 +527,7 @@ module MISTOrchestrator
         if action == :skip && isfile(paths.floquet_h5)
             verbose && println("[floquet/grid] cache hit: ", paths.floquet_h5)
             data = read_floquet(paths.floquet_h5)
+            stored_grid = _cached_amp_grid(paths.floquet_h5, data, amp_grid)
             for entry in data.per_ng
                 # Reconstruct tracked modes for every registered reference
                 # from the raw eigenbasis + per-reference label matrices.
@@ -481,7 +535,7 @@ module MISTOrchestrator
                 # projection sweep.
                 point_data[entry.ng_idx] = (
                     n_g      = entry.n_g,
-                    amp_grid = collect(amp_grid),
+                    amp_grid = stored_grid,
                     mapping  = entry.mapping,
                     refs     = _build_refs_dict(entry, phys.references),
                 )
@@ -586,14 +640,14 @@ module MISTOrchestrator
     end
 
     # ---- List mode: one floquet.h5 per point ------------------------------
-    function _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash;
+    function _compute_floquet_basis_list(cfg, phys, points, paths, broad_phash, t_list;
                                          device_name, task_name, verbose)
         # Per-point amp grids and narrow hashes.
         amp_grids   = Dict{Int, Any}()
         narrow_hash = Dict{Int, String}()
         candidates  = Tuple{String, Union{String, Nothing}}[]
         for p in points
-            g = charge_amp_grid_for_point(phys, p, cfg.floquet.charge_amp_step)
+            g = charge_amp_grid_for_point(phys, p, cfg.floquet.charge_amp_step, t_list)
             amp_grids[p.point_idx] = g
             h = floquet_params_hash(cfg, p.n_g, g)
             narrow_hash[p.point_idx] = h
@@ -616,7 +670,7 @@ module MISTOrchestrator
                 e = first(data.per_ng)
                 point_data[p.point_idx] = (
                     n_g      = e.n_g,
-                    amp_grid = collect(g),
+                    amp_grid = _cached_amp_grid(f_path, data, g),
                     mapping  = e.mapping,
                     refs     = _build_refs_dict(e, phys.references),
                 )
@@ -748,13 +802,10 @@ module MISTOrchestrator
         point_data = floquet_basis.point_data
         mode = floquet_basis.mode
 
-        # Time grid.
+        # Time grid (whole drive periods; see mist_time_grid).
         use_pulse = phys.has_pulse
         stop_time = use_pulse ? phys.pulse.time : cfg.time.stop_time
-        T_period  = 2π / phys.drive.omega_d
-        t_list    = collect(range(0.0,
-                                  step = T_period * cfg.time.period_multiplier,
-                                  stop = float(stop_time)))
+        t_list    = mist_time_grid(cfg, phys)
         n_t = length(t_list)
 
         # Edges of a square n(t) (jumps, or ramp kinks): make the ODE solver
@@ -790,9 +841,17 @@ module MISTOrchestrator
         n_states = size(sample_H, 1)
         n_modes  = length(sample_modes[1])
 
-        # Initial states: bare |0>, |1>.
+        # Initial states: transmon eigenstates |0>, |1> of each n_g's H. In the
+        # energy basis H is diagonal and these are basis(n, 0/1). In the charge
+        # basis (n_energy_cut = nothing, settable from code only: the TOML
+        # default is 10) basis(n, i) is a charge state, so diagonalise.
         inits_idx = [0, 1]
-        ψ_init = Dict(i => basis(n_states, i) for i in inits_idx)
+        function _bare_inits(H)
+            isdiag(H.data) && return Dict(i => basis(n_states, i) for i in inits_idx)
+            _, ψ = eigenstates(H)
+            return Dict(i => ψ[i + 1] for i in inits_idx)
+        end
+        ψ_init_by_ng = Dict(ng => _bare_inits(h.H) for (ng, h) in H_by_ng)
 
         # ---- Overwrite preflight (batched) ---------------------------------
         candidates = Tuple{String, Union{String, Nothing}}[]
@@ -888,6 +947,7 @@ module MISTOrchestrator
                 ref => _normalize_tracked_modes(entry.refs[ref].tracked_modes)
                 for ref in phys.references)
             Hc         = _ham_for(entry.n_g)
+            ψ_init     = ψ_init_by_ng[float(entry.n_g)]
 
             # Per-init solve + projection for every registered reference.
             # The sesolve is reference-independent, so it runs once per init

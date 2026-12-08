@@ -1230,6 +1230,13 @@ function load_mist_config(device_path::String, task_path::String)
     # --- [time] ---
     haskey(task, "time") || error("load_mist_config: missing required [time] section")
     time_params = _dict_to_namedtuple(task["time"])
+    # Samples are taken every period_multiplier drive periods; the projection onto
+    # the t = 0 Floquet modes is only valid at whole multiples of the period.
+    pm = get(task["time"], "period_multiplier", nothing)
+    (pm isa Real && pm > 0 && isinteger(pm)) ||
+        error("load_mist_config: [time].period_multiplier must be a positive integer " *
+              "(got $(repr(pm))): the Floquet projection is only valid at times that " *
+              "are whole multiples of the drive period")
 
     # --- [sweep] ---
     haskey(task, "sweep") || error("load_mist_config: missing required [sweep] section")

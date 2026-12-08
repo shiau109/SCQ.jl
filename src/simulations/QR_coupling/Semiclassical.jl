@@ -38,7 +38,10 @@ module MISTSemiclassical
     `tracked_modes[i][k]` is the k-th tracked mode at `amp_d_grid[i]`
     (output of `Floquet.propagator_track_spectrum` or
     `Floquet.propagator_track_spectrum_bare`). At each time step the slice with
-    the smallest `|amp_d_grid[i] - charge_drive_amp(t)|` is selected.
+    the smallest `|amp_d_grid[i] - charge_drive_amp(t)|` is selected. That
+    mismatch, up to half a grid step, shows up as a beating between populated
+    modes on a constant drive (see the MIST study's WORKFLOW.md, "Known
+    approximations").
 
     Returns a matrix `pops[n_steps, n_modes]` of populations.
     """

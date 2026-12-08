@@ -44,9 +44,10 @@ cfg.coupling          # g, X_eff
 cfg.drive             # omega_d, amplitude
 cfg.waveguide         # kappa_c
 cfg.floquet           # method, reference, charge_amp_step, n_steps / M_replicas
+                      #   (n_steps is hashed but unused: adaptive sesolve over one period)
 cfg.pulse             # PulseShapeParams kwargs, or nothing
 cfg.photon            # (shape, ti, Du) of a directly given n(t), or nothing
-cfg.time              # stop_time, period_multiplier
+cfg.time              # stop_time, period_multiplier (positive integer)
 cfg.sweep             # mode, overwrite_policy, level_key, grid?, list?
 ```
 
@@ -55,7 +56,9 @@ A canonical example with every section: `task_config_example/paper_q1_v2_example
 ### Where n(t) comes from
 
 The transmon sees the charge drive `A_q(t) = 2 g |alpha(t)|`, so only the
-intracavity photon number `n(t) = |alpha(t)|^2` matters. Three sources:
+intracavity photon number `n(t) = |alpha(t)|^2` matters (the phase of alpha
+is dropped: the drive is `A_q(t) cos(omega_d t)`, the same convention as the
+Floquet basis). Three sources:
 
 | Task block | n(t) | Second sweep axis |
 |---|---|---|
@@ -100,7 +103,8 @@ There are **two hashes**:
   - the realized `n_g` and `amp_grid`
 
   Used on `floquet.h5` files. **Independent** of pulse, time grid,
-  dispersive shift `X_eff`, waveguide `kappa_c`, etc.
+  dispersive shift `X_eff`, waveguide `kappa_c`, etc., except through
+  `amp_grid`, whose top follows the largest drive of the sweep.
 
 - `mist_params_hash(cfg)` — broad. Hashes everything sweep-relevant
   (qubit, resonator, coupling, drive, waveguide, floquet, pulse, time,
@@ -110,6 +114,15 @@ There are **two hashes**:
 envelope, sweeping a different `period_multiplier`, changing `X_eff`)
 must NOT invalidate the expensive Floquet diagonalisation. The narrow
 hash makes that hold by construction.
+
+**A kept `floquet.h5` keeps its own amp grid.** On a cache hit, or a hash
+mismatch kept under `"skip"` / `"ask"`, the projection pairs the stored
+modes with the `charge_amp_grid` stored in the same file, with a warning
+when it differs from the grid the current config would build.
+
+**Neither hash sees the code.** After a code change that alters results,
+rerun the task with `overwrite_policy = "force"`: both stages, so the
+Floquet basis and the evolutions come from the same code.
 
 ---
 
@@ -163,6 +176,29 @@ n_photon)` so a listing is self-documenting. See `MISTStorage.point_paths`.
 - **Shared amp grid (grid mode)**: a single grid sized to the sweep
   maximum is used for all `n_g`, so the grid `floquet.h5` covers every
   point at once.
+- **Amp grid top**: grids run `0 : charge_amp_step : A`, with `A` the
+  first step at or above the largest `2 g |alpha(t)|` over the sample
+  times, so every sample is within half a step of a grid point (the
+  projection picks the nearest one). For a constant detuned drive that
+  maximum includes the ring-up overshoot.
+
+### Known approximations
+
+- **Nearest-grid-point projection.** A sample is projected onto the
+  Floquet modes at the grid point nearest `A_q(t)`, not at `A_q(t)`
+  itself. Where two populated modes change quickly with `A`, the mismatch
+  shows up as a beating between them on a constant plateau, with an
+  amplitude proportional to `|A_grid - A_q|`, up to half a step. Plateau
+  averages are unaffected. Example: paper_q1 PhotonSquare, `n_g = 0.37`,
+  `n = 2075.2`, `|g⟩`. With the grid point 0.038 from `A_q` the two modes
+  beat with a peak-to-peak of 0.085, and with it 0.025 away, 0.056. When
+  populations at single sample times matter, refine `charge_amp_step`.
+- **The phase of alpha is dropped.** The transmon sees
+  `A_q(t) cos(omega_d t)`, so the sesolve and the Floquet basis agree with
+  each other. In a detuned transient, however, the phase of alpha drifts,
+  which shifts the drive frequency the transmon actually sees: about
+  0.4 Delta at the crossing in the constant detuned-drive case checked. The
+  size of its effect on the populations has not been measured.
 
 ---
 

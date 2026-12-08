@@ -20,7 +20,7 @@ n_energy_cut = 12
 # ── Floquet (Stage A) ──────────────────────────────────────────────────────
 [floquet]
 method          = "propagator"   # "propagator" | "Shirley"
-n_steps         = 1000           # propagator only
+n_steps         = 1000           # parsed + hashed, currently unused (adaptive sesolve)
 # M_replicas    = 12             # Shirley only
 reference       = "adiabatic"    # "adiabatic" | "bare"
 charge_amp_step = 0.0628         # GHz; upper bound derived from sweep
