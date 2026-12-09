@@ -1,0 +1,525 @@
+# Digital twin architecture
+
+Status: design agreed with the user on 2026-12-09. Implementation runs on the
+`feature/digital-twin` branch, in the order of sec. 12. Backward compatibility is
+not a goal: the current `device_config.toml` / `task_config.toml` format and the
+loaders in `src/SimulationConfig.jl` are replaced. Studies are ported one by
+one, and the old code is deleted once the last study has moved.
+
+---
+
+## 1. Goal and the one idea
+
+SCQ.jl becomes the framework behind a digital twin of each chip. One model
+serves two directions:
+
+- **forward (design):** a person enters parameters (design values, EM results,
+  fab numbers), and the model predicts observables and dynamics;
+- **inverse (characterization):** measured observables go in, and the
+  parameters come out.
+
+The one idea: **design values are a prior, measurements are evidence, and the
+twin is the current best estimate of the parameters, kept as immutable
+versions.** The two directions differ only in where the parameters come from.
+The device, the models, the observables and the dynamics are shared.
+
+Principles:
+
+1. **One forward model.** `predict(twin, observable, target; at, spec)`.
+   Inversion is an optimization over `predict`. There is no inverse formula
+   anywhere (for example, `Ec = -alpha` is off by about 10%; see sec. 8).
+2. **Every parameter carries a belief** (fixed, gaussian or interval), a source
+   and a scope. An uncertain parameter such as `ng` is not a special case. It is
+   a parameter whose belief the data cannot narrow.
+3. **Four things are kept apart:**
+   - what the chip is (`Device`);
+   - how it is operated (`OpPoint` and the control lines);
+   - how it is approximated (`ModelSpec`);
+   - what is looked at (`Observable`).
+4. **Versions are immutable.** Every calibration writes a new, complete
+   version. Every simulation result records the version hash and the
+   model-spec hash it ran with.
+5. **Nothing collapses an uncertain parameter silently.** A parameter whose
+   belief is an interval has no nominal value. Something must handle it
+   explicitly:
+   - the operating point fixes it,
+   - a sweep scans it, or
+   - inference profiles or marginalizes it.
+
+---
+
+## 2. Languages and repositories
+
+Code is split by its role, not by its size.
+
+| Role | Language | Home |
+|---|---|---|
+| acquisition, instruments | Python | SCQO, on RCCI_2F |
+| one dataset -> observables (phenomenological fits) | Python | scqat (estimators, tools) |
+| layout, EM | Python | scQubits-designs (`D:\project\scq_design`) |
+| the twin: device, models, observables, inference, dynamics, versions | Julia | SCQ.jl |
+| reports, theory-vs-data figures, report-scale exploration | Python | scq-reports |
+
+Rules:
+
+- **A twin prediction has one implementation, in SCQ.jl, whatever its size.**
+  For example, f01 from (Ec, Ej) is a small computation. If a report
+  re-implements it in numpy, the twin ends up with two models that drift
+  apart. scqat's `fit_transmon_freq_flux` is in that situation today: it uses
+  `sqrt(8 Ec Ej) - Ec` with Ec fixed at 0.2 GHz.
+- **Inference is in Julia.** It calls the forward model thousands of times, and
+  crossing a language boundary inside that loop is slow and fragile.
+- **The languages meet only through files:**
+  - TOML for the twin and the records;
+  - HDF5 for results, with unit attributes;
+  - netCDF for simulated datasets that scqat reads.
+
+  Neither core uses PyCall, PythonCall or juliacall.
+- **The scqat importer (`metadata.json` -> records) is in Julia.** Its mapping
+  table must agree with the observable definitions, and those live in SCQ.jl.
+- **Report-scale Python models in scq-reports stay** for exploration that does
+  not feed the twin. A report that shows a twin prediction reads it from
+  SCQ.jl output (a twin version plus a result file). This is the same way
+  reports already copy EM numbers from scQubits-designs.
+- **Proposed addition to scq-reports' "What goes where"** (not made from here;
+  that repo has its own rules): a model that becomes part of the twin's
+  forward model moves to SCQ.jl `Observables`, whatever its size.
+
+---
+
+## 3. Concepts
+
+### 3.1 Param and belief
+
+```
+Param(belief, kind, source, scope)
+  belief : Fixed(v) | Gaussian(mean, sigma) | Interval(lo, hi)
+  kind   : unit kind (sec. 4)
+  source : free text, e.g. "EM:<path>@<commit>", "Rn:W12", "calib:v0005", "assumed"
+  scope  : :chip | :cooldown
+```
+
+`nominal(Fixed(v)) = v` and `nominal(Gaussian(m, s)) = m`. `nominal(Interval)`
+throws an error (principle 5).
+
+Scope says when a parameter must be calibrated again:
+
+- `:chip` parameters (Ec, Ej_max, coupling g) are shared across cooldowns;
+- `:cooldown` parameters (flux offset, ng, T1, flux-line coefficients) are
+  calibrated again after every cooldown.
+
+Records from several cooldowns can jointly constrain the chip-scope parameters.
+
+### 3.2 Device
+
+A device is elements (nodes), couplings (edges) and controls (maps from
+instrument units to physical units). It holds physical elements only. Three
+things are never part of a device:
+
+- truncation;
+- representation;
+- the operating point.
+
+### 3.3 OpPoint
+
+An OpPoint says how the chip is operated. It can give:
+
+- instrument settings: flux-line voltages, drive amplitude and frequency;
+- physical overrides: flux in Phi0, ng.
+
+`resolve(device, op)` gives the physical point of each element.
+
+### 3.4 ModelSpec
+
+A ModelSpec gives the representation and truncation of each element:
+
+- `Charge(ncut, nlevels)`
+- `Duffing(nlevels)`
+- `TwoLevel()`
+- `Fock(n)`
+
+It is an argument of a query. It is never stored in the device. The same
+device and the same parameters can therefore be seen through different models,
+and models can be compared with `discrepancy(twin, observable, specA, specB)`.
+
+### 3.5 Observable
+
+An Observable is a named predictor with a unit kind. Its definition is shared
+with scqat (sec. 9).
+
+### 3.6 Record
+
+A Record is one measured value of one observable. It carries:
+
+- the operating point it was measured at;
+- sigma;
+- the cooldown;
+- the time;
+- its source.
+
+A record is immutable once it has been imported.
+
+### 3.7 Twin
+
+A Twin is a directory holding the design prior, the records, the versions and
+HEAD (sec. 5).
+
+---
+
+## 4. Units
+
+Files and memory use the same canonical units:
+
+- cyclic GHz;
+- ns;
+- Phi0;
+- V;
+- dimensionless.
+
+| kind | canonical | accepted in files |
+|---|---|---|
+| `freq` | GHz | GHz, MHz, kHz, Hz |
+| `time` | ns | ns, us, ms, s |
+| `flux` | Phi0 | Phi0 |
+| `voltage` | V | V, mV |
+| `flux_per_voltage` | Phi0/V | Phi0/V, Phi0/mV |
+| `none` | 1 | (none) |
+
+A plain number in a file is in the canonical unit. Any other unit is written
+explicitly: `{ value = 215, unit = "MHz" }`. Angular units are not accepted in
+files.
+
+**The factor 2pi is applied in exactly one place:** `Models.assemble`, where
+frequencies enter H (rad/ns). Rates follow the same rule:
+
+- T1 and Tphi are times. A collapse operator uses `Gamma = 1/T` in 1/ns, with
+  no 2pi.
+- kappa is cyclic (GHz) and enters as `2pi * kappa`.
+
+Exported figures and tables show cyclic GHz.
+
+---
+
+## 5. Twin directory
+
+```
+<chip>/twin/
+  design.toml                               the prior: design, EM, fab values
+  records/<yyyymmdd>_<run>_<estimator>.toml one file per imported estimator run
+  versions/v0001.toml ...                   complete calibrated snapshots
+  HEAD                                      one line: the current version id
+```
+
+The twin lives with the chip's topic in scq-reports
+(`scq-reports/reports/<chip>/twin/`). SCQ.jl only takes a path. The test
+fixtures live in `test/fixtures/`.
+
+### 5.1 design.toml
+
+```toml
+[chip]
+name = "5Q4C"
+
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = { value = 0.20, sigma = 0.01, source = "EM:sims/q1_cap.toml@a1b2c3d" }
+Ej_max      = { value = 18.0, sigma = 1.5,  source = "Rn:W12" }
+d           = { value = 0.30, sigma = 0.10 }
+flux_offset = { value = 0.0,  sigma = 0.3 }     # Phi0, cooldown scope by default
+ng          = { range = [0.0, 0.5] }            # uncontrolled: an interval
+T1          = { value = 25, unit = "us" }
+
+[elements.r1]
+type      = "resonator"
+f         = { value = 7.10, sigma = 0.02 }
+kappa_ext = { value = 0.5, unit = "MHz" }
+
+[couplings.q1_r1]
+type    = "capacitive"
+between = ["q1", "r1"]
+g       = { value = 0.090, sigma = 0.010 }
+
+[controls.q1_z]
+type = "flux_line"
+M    = { q1 = { value = 0.8, sigma = 0.2 }, q2 = 0.01 }   # Phi0/V, per element reached
+
+[controls.q1_xy]
+type         = "drive_line"
+target       = "q1"
+rabi_per_amp = { value = 0.05, sigma = 0.02 }             # GHz per unit amplitude
+```
+
+### 5.2 Records
+
+```toml
+[source]
+estimator = "pair_coupler_spectroscopy_zz"
+run       = "5Q4C_20261201-141100"
+scqat     = "0.21.0"
+file      = "pair_coupler_spectroscopy_zz_metadata.json"
+cooldown  = "CD3"
+time      = 2026-12-01T14:11:00
+
+[[record]]
+observable = "alpha"
+target     = "c1"
+at         = { c1_z = 0.012 }     # instrument setting as it was set (V)
+value      = -0.2150              # GHz, converted from alpha_hz
+sigma      = 0.0004               # GHz, from alpha_stderr_hz
+```
+
+An operating point is recorded as the instrument setting that was actually
+used. The twin converts it through the control lines. The flux offsets and the
+flux-line coefficients are therefore calibrated jointly from every record,
+instead of by each estimator separately. An imported record file is never
+overwritten.
+
+### 5.3 Versions
+
+A version is a complete snapshot, not a diff. It uses the same schema as
+`design.toml`, plus a `[version]` table:
+
+```toml
+[version]
+id       = "v0005"
+parent   = "v0004"                 # "design" for the first calibration
+created  = 2026-12-09T15:00:00
+method   = "calibrate:wls"
+prior    = "<sha256 of design.toml content>"
+records  = ["20261201_..._zz.toml#<sha256>", ...]
+spec     = "<ModelSpec, serialized>"
+summary  = { chi2_red = 1.1, n_records = 12 }
+```
+
+The version hash is the SHA-256 of the canonical serialization of the
+parameter content only: elements, couplings, controls, in sorted order. It does
+not include the provenance. Two versions with identical parameters therefore
+hash the same. `HEAD` names the version that studies use by default.
+
+---
+
+## 6. Schema (v1)
+
+Parameters in **bold** are required for the element to be usable by a model.
+A parameter that is missing is unknown, not zero. A computation declares the
+parameters it needs, and `require` fails with the names of the missing ones.
+Unknown keys are an error, which catches typos.
+
+### Elements
+
+| type | parameter | kind | default scope |
+|---|---|---|---|
+| `transmon` | **Ec**, **Ej** | freq | chip |
+| | ng | none | cooldown |
+| | T1, Tphi | time | cooldown |
+| `tunable_transmon` | **Ec**, **Ej_max** | freq | chip |
+| | **d** (junction asymmetry) | none | chip |
+| | flux_offset | flux | cooldown |
+| | ng | none | cooldown |
+| | T1, Tphi | time | cooldown |
+| `resonator` | **f** | freq | chip |
+| | kappa_int | freq | cooldown |
+| | kappa_ext | freq | chip |
+
+### Couplings
+
+| type | fields | parameter | kind | default scope |
+|---|---|---|---|---|
+| `capacitive` | `between = [A, B]` | **g** | freq | chip |
+
+**Coupling convention.** `g` is the coefficient of the product of the two
+elements' charge operators:
+
+    H_c / h = g * Q_A * Q_B,
+    Q = n (Cooper-pair number) for a transmon,
+    Q = i (a^dag - a) for a resonator.
+
+`g` does not depend on flux (chip scope). The exchange rate between the 0-1
+transitions is a derived observable,
+
+    g01 = g * |<0|Q_A|1>| * |<0|Q_B|1>|,
+
+where `|<0|n|1>|` is approximately `(Ej/8Ec)^(1/4) / sqrt(2)` for a transmon,
+and `|<0|Q|1>| = 1` for a resonator. This convention replaces both the old "g
+at the idle frequencies" and the old 2Q1C study's
+`g_const = g / sqrt(w1 w2)`.
+
+### Controls
+
+| type | fields | parameter | kind | default scope |
+|---|---|---|---|---|
+| `flux_line` | | `M = { <element> = ... }` | flux_per_voltage | cooldown |
+| `drive_line` | `target` | rabi_per_amp | freq | cooldown |
+
+The flux at an element is
+
+    Phi_e = flux_offset_e + sum_l M[l][e] * V_l.
+
+A flux line lists every element it reaches, which is how crosstalk is
+expressed. An OpPoint may give `Phi_e` directly instead of voltages (design
+mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
+
+---
+
+## 7. Modules
+
+| module | owns |
+|---|---|
+| `Params` | `Param`, the belief types, unit kinds and the conversions at the file boundary |
+| `Devices` | element, coupling and control types; the schema; parsing and validation; `require` |
+| `Controls` | `OpPoint`, `resolve` (instrument -> physical) |
+| `Records` | `Record`, the observable kinds, reading and writing record files |
+| `Twins` | the twin directory: open, device(version), records, commit, hashes |
+| `Models` | `ModelSpec`, `assemble(device, point, spec) -> System(H0, ops, c_ops, dims, labels)`; the only `2pi` |
+| `Observables` | `predict` for f01, alpha, f_r, chi, kappa, T1, ZZ, g01, f01(V), ... |
+| `Dynamics` | sesolve, mesolve, Floquet and semiclassical solvers on a `System` |
+| `Inference` | `calibrate(twin, records; free, nuisance, spec) -> new version`; report |
+| `Store` | HDF5 result schema with units, twin and spec hashes, overwrite policy |
+| `studies/` | questions put to the twin; they parse no device files |
+
+Dependency direction (one way):
+
+    studies -> Inference, Dynamics -> Observables -> Models -> Controls -> Devices -> Params
+    Twins -> Devices, Records -> Params
+
+During the transition the new modules are submodules (`SCQ.Params`,
+`SCQ.Devices`, ...). They are not re-exported at the top level, so their names
+cannot collide with the old code. They become the top level when the old code
+is deleted.
+
+---
+
+## 8. Inference (v1)
+
+- **Weighted least squares** on `(predict - value) / sigma` over the records,
+  plus a prior term `(x - mean) / sigma` for each free parameter with a
+  Gaussian belief. Design values then regularize the directions the data do
+  not constrain.
+- **Output:**
+  - the estimate;
+  - the covariance from the Jacobian at the optimum (Laplace approximation);
+  - the reduced chi^2;
+  - the residual of each record;
+  - an identifiability report: the singular values of the weighted Jacobian. A
+    direction with a tiny singular value is reported as unconstrained.
+- **Nuisance parameters** (Interval belief) are handled in one of two declared
+  ways:
+  - `profile`: fit at each grid point and report the spread of the estimates;
+  - `marginalize`: average the prediction over the interval.
+- **Exact models only.** The first calibration uses the exact charge-basis
+  transmon. For the qq_coupling example (Ej/Ec = 76), `transmon_approx` is off
+  by +8.7 MHz in f01 and +21.5 MHz in alpha. Inverting f01 = 4.912 GHz,
+  alpha = -0.215 GHz exactly gives Ec = 0.1947, Ej = 16.80, not the naive
+  Ec = 0.215, Ej = 15.28.
+- **Staged calibration plans** are a TOML list of stages. Each stage names its
+  free parameters, its record filter and its spec. A typical order:
+  1. single transmon: f01(V), alpha;
+  2. resonator: f_r, kappa;
+  3. coupling: chi -> g;
+  4. ZZ.
+- **Expensive forward models** (for example MIST thresholds against
+  experiment) run as an outer loop. Each iteration is a version, chained to the
+  previous one by `parent`, and caches key on (twin hash, spec hash).
+- **Full Bayesian inference** (MCMC) comes later, behind the same interface.
+
+---
+
+## 9. scqat contract
+
+- **One importer table per estimator.** It maps each `metadata.json` key to:
+  - an observable;
+  - a unit;
+  - a sigma key;
+  - an operating-point coordinate.
+
+  The table is the only contract with scqat. Keys carry units in their names
+  (`alpha_hz`, `alpha_stderr_hz`, `f01_max_hz`).
+- **One shared list of observable definitions**, for example:
+  - `alpha = f12 - f01`;
+  - `kappa` is the FWHM, cyclic;
+  - which `chi` is meant (full dispersive shift or half). Fixed together with
+    the resonator estimators in step 4.
+- **Quick-look model parameters are not imported.** These are the parameters
+  scqat fits with approximate models, for example `qubit_flux_arch`'s
+  `ec_ghz`, `ej_sum_ghz` and `asymmetry_d`. Their observables are imported
+  instead: sweet spot, period, `f01_max_hz`, or the f01(V) points themselves.
+- **Simulated measurement** (later): SCQ.jl writes a netCDF dataset that an
+  scqat parser reads. The same estimator then runs on simulation and on
+  experiment. This catches mismatches between definitions and biases in the
+  fits.
+- scqat is read-only on this machine. Nothing here requires changing it.
+
+---
+
+## 10. scq_design contract
+
+Design numbers enter through `design.toml` only. Each entry carries
+`source = "EM:<path>@<commit>"`, the same practice scq-reports uses for numbers
+it copies.
+
+A circuit level (capacitance matrix, junctions) that derives Ec, Ej and g
+priors is a later layer. v1 stops at Hamiltonian parameters.
+
+---
+
+## 11. Results and provenance
+
+Every study result (HDF5) carries these attributes:
+
+- the twin path;
+- the version id;
+- the twin hash;
+- the spec hash;
+- the unit of each dataset.
+
+Floquet and MIST caches key on (twin hash, spec hash, operating point). The
+generic HDF5 store is extracted from `MISTStorage` in step 5, after the open
+MIST work has merged.
+
+---
+
+## 12. Build order
+
+1. `Params`, `Devices`, `Controls`, `Records`, `Twins`, plus `test/`.
+2. `Models.assemble` and `Observables` for transmon, tunable transmon,
+   resonator and capacitive coupling. The old code serves only as a numerical
+   reference.
+3. `Inference`:
+   - first a single transmon, generalizing `fit_transmon_params` from
+     duffing_to_transmon: f01(V) and alpha jointly, exact charge model;
+   - then staged calibration of coupled elements.
+4. scqat importer tables.
+5. Port the studies:
+   - transfer: both graph builders are replaced by `assemble`;
+   - then qq/qr coupling, parametric, floquet_hybridization and MIST.
+
+   Then build the generic `Store`, delete `SimulationConfig.jl` and the old
+   components, and rewrite `CLAUDE.md`, `CONVENTIONS.md` and
+   `docs/getting-started.md`.
+6. Later:
+   - uncertainty propagation by sampling;
+   - validation by simulated measurement;
+   - experiment design (which measurement narrows the posterior most);
+   - the circuit layer.
+
+---
+
+## 13. Decisions
+
+2026-12-09 (user):
+
+- twin data is kept per chip, in scq-reports;
+- v1 inference is weighted least squares plus covariance plus an
+  identifiability report;
+- the v1 parameter level is Hamiltonian;
+- T1 is a twin parameter (time, cooldown scope);
+- drive belongs to the operating point and the drive line;
+- there is one coupling parameter `g`, and g01 is derived;
+- representation belongs to `ModelSpec`;
+- Julia and Python are split by role (sec. 2).
+
+Open:
+
+- the coupling convention of sec. 6 (charge-product coefficient) is proposed
+  here and awaits the user's confirmation;
+- the definition of `chi` (step 4).
