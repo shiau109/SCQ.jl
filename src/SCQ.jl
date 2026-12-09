@@ -29,6 +29,16 @@ include("components/composite/ExchangeCoupling.jl");    @reexport using .Exchang
 # --- config loader (zero physics deps) ---
 include("SimulationConfig.jl");                     @reexport using .SimulationConfig
 
+# --- digital twin core (docs/design/digital_twin.md). Submodules, NOT re-exported
+#     at the top level until the old components and loaders are removed: use
+#     `using SCQ.Twins` etc. Dependency order: Params -> Devices -> Controls ->
+#     Records -> Twins. ---
+include("twin/Params.jl")
+include("twin/Devices.jl")
+include("twin/Controls.jl")
+include("twin/Records.jl")
+include("twin/Twins.jl")
+
 # --- simulations ---
 include("simulations/Floquet.jl");                  @reexport using .Floquet
 include("simulations/ParametricDrive.jl");          @reexport using .ParametricDrive

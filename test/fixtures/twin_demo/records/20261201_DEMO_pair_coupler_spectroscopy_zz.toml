@@ -1,0 +1,20 @@
+[source]
+estimator = "pair_coupler_spectroscopy_zz"
+run       = "DEMO_20261201-141100"
+cooldown  = "CD3"
+time      = 2026-12-01T14:11:00
+
+[[record]]
+observable = "alpha"
+target     = "c1"
+at         = { c1_z = 0.012 }
+value      = -215.0
+sigma      = 0.4
+unit       = "MHz"
+
+[[record]]
+observable = "f01"
+target     = "c1"
+at         = { c1_z = 0.012 }
+value      = 5.123
+sigma      = 0.0002
