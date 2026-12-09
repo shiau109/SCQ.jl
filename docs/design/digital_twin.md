@@ -131,12 +131,22 @@ An OpPoint says how the chip is operated. It can give:
 
 ### 3.4 ModelSpec
 
-A ModelSpec gives the representation and truncation of each element:
+A ModelSpec names the elements to model and gives the representation and
+truncation of each:
 
-- `Charge(ncut, nlevels)`
-- `Duffing(nlevels)`
-- `TwoLevel()`
-- `Fock(n)`
+- `Charge(ncut, nlevels)`: the exact charge basis |n| <= ncut, diagonalized
+  and truncated to the lowest `nlevels` states; the exact charge operator.
+- `Duffing(nlevels; ncut = 20)`: a Kerr oscillator matched to the exact
+  charge model. f01, alpha and `|<0|n|1>|` are the exact ones; the levels are
+  `f01 k + alpha k (k - 1) / 2` and the charge operator is
+  `i |<0|n|1>| (b^dag - b)`. It differs from `Charge` only above the second
+  level and in the matrix elements.
+- `TwoLevel()` is `Duffing(2)`.
+- `Fock(n)`: a resonator with photon numbers 0 to n - 1.
+
+An element that is not in the spec is not modelled. A coupling is in the model
+when both of its elements are. The tensor-product order is the sorted element
+names.
 
 It is an argument of a query. It is never stored in the device. The same
 device and the same parameters can therefore be seen through different models,
@@ -146,6 +156,35 @@ and models can be compared with `discrepancy(twin, observable, specA, specB)`.
 
 An Observable is a named predictor with a unit kind. Its definition is shared
 with scqat (sec. 9).
+
+Spectral observables are dressed: they are differences of eigenvalues of the
+modelled system, so the spec decides what dresses them. Model `q1` alone for
+the bare transmon; add `r1` to include its Lamb shift.
+
+| observable | target | definition |
+|---|---|---|
+| `f01` | transmon q | E(q=1) - E(0) |
+| `f12` | transmon q | E(q=2) - E(q=1) |
+| `alpha` | transmon q | f12 - f01 |
+| `f_r` | resonator r | E(r=1) - E(0) |
+| `zz` | [a, b] | E(a=1, b=1) - E(a=1) - E(b=1) + E(0) |
+| `g01` | [a, b] | g \|<0\|Q_a\|1>\| \|<0\|Q_b\|1>\| (local, not dressed) |
+| `kappa` | resonator r | kappa_int + kappa_ext (not dressed) |
+| `T1` | transmon q | the T1 parameter |
+
+E(...) is a dressed energy. Every element not named is in its ground state, or
+in the state given by `given` (for example `f_r` of r1 with q1 excited). A
+dressed eigenstate is named by the bare product state it overlaps most, and
+only when that overlap is at least `min_overlap` (default 0.6). Otherwise the
+query throws `AmbiguousLabel`: the model is at or near an avoided crossing.
+
+- Any threshold above 1/2 makes the naming one-to-one.
+- The default 0.6 also refuses states that are nearly half and half. At exact
+  resonance the two overlaps are 0.500007 and 0.499992, so which state gets
+  the name would be an accident.
+
+`chi` is defined in step 4. `T2star` and `T2echo` need a dephasing-noise model,
+which is not part of v1.
 
 ### 3.6 Record
 
@@ -193,8 +232,14 @@ files.
 frequencies enter H (rad/ns). Rates follow the same rule:
 
 - T1 and Tphi are times. A collapse operator uses `Gamma = 1/T` in 1/ns, with
-  no 2pi.
-- kappa is cyclic (GHz) and enters as `2pi * kappa`.
+  no 2pi. A transmon gets `sqrt(1/T1) * lower` and `sqrt(2/Tphi) * N`, so its
+  0-1 coherence decays at `1/(2 T1) + 1/Tphi`. Its `lower` is the ladder
+  scaled by the charge matrix elements, with `<0|lower|1> = 1`.
+- kappa is cyclic (GHz, the FWHM) and enters as `sqrt(2pi * kappa) * a`.
+
+Collapse operators are built only with `assemble(...; dissipation = true)`,
+which then requires T1 and Tphi of every modelled transmon and kappa_int and
+kappa_ext of every modelled resonator.
 
 Exported figures and tables show cyclic GHz.
 
@@ -331,8 +376,11 @@ Unknown keys are an error, which catches typos.
 elements' charge operators:
 
     H_c / h = g * Q_A * Q_B,
-    Q = n (Cooper-pair number) for a transmon,
+    Q = n - ng (Cooper-pair number) for a transmon,
     Q = i (a^dag - a) for a resonator.
+
+The transmon-resonator case is the Hamiltonian of the old qr_coupling study,
+`-i g (n - ng)(a - a^dag)`. The tests check that the two agree to 1e-9.
 
 `g` does not depend on flux (chip scope). The exchange rate between the 0-1
 transitions is a derived observable,
@@ -370,8 +418,8 @@ mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
 | `Controls` | `OpPoint`, `resolve` (instrument -> physical) |
 | `Records` | `Record`, the observable kinds, reading and writing record files |
 | `Twins` | the twin directory: open, device(version), records, commit, hashes |
-| `Models` | `ModelSpec`, `assemble(device, point, spec) -> System(H0, ops, c_ops, dims, labels)`; the only `2pi` |
-| `Observables` | `predict` for f01, alpha, f_r, chi, kappa, T1, ZZ, g01, f01(V), ... |
+| `Models` | `ModelSpec`, `LocalModel`, `assemble(device, op, spec) -> System(H0, locals, c_ops, dims, drives)`; the only `2pi` |
+| `Observables` | `Spectrum`, dressed labels, `predict` (sec. 3.5); f01(V) through the operating point |
 | `Dynamics` | sesolve, mesolve, Floquet and semiclassical solvers on a `System` |
 | `Inference` | `calibrate(twin, records; free, nuisance, spec) -> new version`; report |
 | `Store` | HDF5 result schema with units, twin and spec hashes, overwrite policy |
@@ -380,6 +428,7 @@ mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
 Dependency direction (one way):
 
     studies -> Inference, Dynamics -> Observables -> Models -> Controls -> Devices -> Params
+    Observables -> Records (observable kinds)
     Twins -> Devices, Records -> Params
 
 During the transition the new modules are submodules (`SCQ.Params`,
@@ -518,8 +567,16 @@ MIST work has merged.
 - representation belongs to `ModelSpec`;
 - Julia and Python are split by role (sec. 2).
 
+2026-12-09 (user, confirmed):
+
+- the coupling convention of sec. 6: `g` is the coefficient of `Q_A Q_B`;
+- a flux line that an operating point does not name is at 0 V;
+- the twin lives at `scq-reports/reports/<chip>/twin/`.
+
+2026-12-09 (step 2):
+
+- a dressed state is named only when its overlap is at least 0.6 (sec. 3.5).
+
 Open:
 
-- the coupling convention of sec. 6 (charge-product coefficient) is proposed
-  here and awaits the user's confirmation;
 - the definition of `chi` (step 4).

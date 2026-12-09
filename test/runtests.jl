@@ -31,5 +31,7 @@ end
         include("twin/test_devices.jl")
         include("twin/test_controls.jl")
         include("twin/test_twins.jl")
+        include("twin/test_models.jl")
+        include("twin/test_observables.jl")
     end
 end

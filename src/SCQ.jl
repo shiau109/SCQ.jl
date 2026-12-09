@@ -32,12 +32,14 @@ include("SimulationConfig.jl");                     @reexport using .SimulationC
 # --- digital twin core (docs/design/digital_twin.md). Submodules, NOT re-exported
 #     at the top level until the old components and loaders are removed: use
 #     `using SCQ.Twins` etc. Dependency order: Params -> Devices -> Controls ->
-#     Records -> Twins. ---
+#     Records -> Twins; Controls -> Models -> Observables. ---
 include("twin/Params.jl")
 include("twin/Devices.jl")
 include("twin/Controls.jl")
 include("twin/Records.jl")
 include("twin/Twins.jl")
+include("twin/Models.jl")
+include("twin/Observables.jl")
 
 # --- simulations ---
 include("simulations/Floquet.jl");                  @reexport using .Floquet
