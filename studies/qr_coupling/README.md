@@ -1,16 +1,10 @@
 # qr_coupling
 
-Undriven qubit-resonator coupling: diagonalize the static dispersive
-Hamiltonian and label dressed eigenstates by their dominant bare |q,n>.
-Required device parameters (former category `coupled_qr`): qubit + resonator +
-coupling (no drive). See `../../CONVENTIONS.md`.
+Dressed levels of a transmon coupled to a resonator, without a drive.
 
-- `run.jl` / `export.jl` -- case-dir compute / figures
-- `workflow.jl` -- `run_qr_coupling`, `dominant_bare_state` (module `QRCouplingStudy`)
-- `qr_coupling.ipynb` -- interactive entry (dispersive-shift plots, etc.)
-- `example/` -- env-check case dir (device_config.toml + task_config.toml)
+`[pair]`: `qubit`, `resonator`, `photons` (highest photon number, default 3). Give the resonator several
+more Fock levels than that.
 
-```bash
-julia studies/qr_coupling/run.jl
-julia studies/qr_coupling/export.jl
-```
+Output (GHz): `bare`, the transmon alone; `dressed` (transmon level x photon number);
+`resonator_step`, the energy of one more photon for each transmon level. A value is NaN where the state
+has no name, near an avoided crossing. The run prints f_r with the qubit in 0, and chi.

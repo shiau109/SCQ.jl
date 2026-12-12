@@ -1,0 +1,43 @@
+# Two fixed transmons (4.799 and 4.900 GHz) and a tunable coupler that tops out near 5.2 GHz.
+
+[chip]
+name = "two_qubit_coupler"
+
+[elements.q1]
+type = "transmon"
+Ec   = 0.174514
+Ej   = 17.76586
+ng   = 0.0
+
+[elements.q2]
+type = "transmon"
+Ec   = 0.182312
+Ej   = 17.760481
+ng   = 0.0
+
+[elements.c]
+type        = "tunable_transmon"
+Ec          = 0.1808
+Ej_max      = 20.0
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+
+[couplings.q1_c]
+type    = "capacitive"
+between = ["q1", "c"]
+g       = 0.0398
+
+[couplings.q2_c]
+type    = "capacitive"
+between = ["q2", "c"]
+g       = 0.0408
+
+[couplings.q1_q2]
+type    = "capacitive"
+between = ["q1", "q2"]
+g       = -0.00141
+
+[controls.c_z]
+type = "flux_line"
+M    = { c = 1.0 }

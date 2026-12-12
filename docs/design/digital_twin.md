@@ -1,10 +1,9 @@
 # Digital twin architecture
 
-Status: design agreed with the user on 2026-12-09. Implementation runs on the
-`feature/digital-twin` branch, in the order of sec. 12. Backward compatibility is
-not a goal: the current `device_config.toml` / `task_config.toml` format and the
-loaders in `src/SimulationConfig.jl` are replaced. Studies are ported one by
-one, and the old code is deleted once the last study has moved.
+Status: design agreed with the user on 2026-12-09; build steps 1 to 5 of sec. 12
+done on 2026-12-13 (branch `feature/digital-twin`). The code before the twin is
+SCQ.jl `712a1b3`. Its task files and device files are not supported; MIST result
+files from that time can still be read.
 
 ---
 
@@ -230,7 +229,9 @@ A plain number in a file is in the canonical unit. Any other unit is written
 explicitly: `{ value = 215, unit = "MHz" }`. Angular units are not accepted in
 files.
 
-**The factor 2pi is applied in exactly one place:** `Models.assemble`, where
+**The factor 2pi is applied only where an equation of motion is built:**
+`Models.assemble` for every Hamiltonian, and the drive and flux terms that
+`Floquet`, `Fields` and `Dynamics` add to it. In `assemble`,
 frequencies enter H (rad/ns). Rates follow the same rule:
 
 - T1 and Tphi are times. A collapse operator uses `Gamma = 1/T` in 1/ns, with
@@ -421,12 +422,15 @@ mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
 | `Controls` | `OpPoint`, `resolve` (instrument -> physical) |
 | `Records` | `Record`, the observable kinds, reading and writing record files |
 | `Twins` | the twin directory: open, device(version), records, commit, hashes |
-| `Models` | `ModelSpec`, `LocalModel`, `assemble(device, op, spec) -> System(H0, locals, c_ops, dims, drives)`; the only `2pi` |
+| `Models` | `ModelSpec`, `LocalModel`, `assemble(device, op, spec) -> System(H0, locals, c_ops, dims, drives)` |
 | `Observables` | `Spectrum`, dressed labels, `predict` (sec. 3.5); f01(V) through the operating point |
-| `Dynamics` | sesolve, mesolve, Floquet and semiclassical solvers on a `System` |
+| `Fields` | the classical field of a driven resonator, in closed form: constant drive, shaped pulses, a given photon number |
+| `Floquet` | quasienergies and modes of a driven system, tracked against the drive amplitude |
+| `Dynamics` | `Schedule` (gates, flux steps, modulation), `time_model`, `evolve`; see below |
 | `Inference` | `calibrate(twin; free, spec, nuisance) -> Calibration` (the report), `run_plan`, `commit!(twin, cal)` -> new version |
 | `Importers` | `read_run(twin, run_folder; sigma) -> RunImport` (the report), `import_records!(twin, imp)` -> record files (sec. 9) |
-| `Store` | HDF5 result schema with units, twin and spec hashes, overwrite policy |
+| `Store` | HDF5 results with units and provenance, `params_hash`, what a sweep may overwrite (sec. 11) |
+| `Cases` | a study's task file: twin, version, model, operating point; strict keys |
 | `studies/` | questions put to the twin; they parse no device files |
 
 Dependency direction (one way):
@@ -435,10 +439,17 @@ Dependency direction (one way):
     Observables -> Records (observable kinds)
     Twins -> Devices, Records -> Params
 
-During the transition the new modules are submodules (`SCQ.Params`,
-`SCQ.Devices`, ...). They are not re-exported at the top level, so their names
-cannot collide with the old code. They become the top level when the old code
-is deleted.
+`using SCQ` exports every module.
+
+**A moving flux** (`Dynamics`). H(t) is what `assemble` gives at the flux of that
+instant, in the instantaneous eigenbasis of each element. The frequency, the
+anharmonicity and the exchange rate therefore move together. Left out is the
+term proportional to dPhi/dt that mixes the levels of one element, so the flux
+must be slow against the element's own frequency. The evolution is in the lab
+frame, without a rotating-wave approximation.
+
+**A driven resonator** (`Fields`). On a resonator's drive line, `rabi` is the drive
+rate eps of `da/dt = -2pi [(i delta + kappa/2) a + i eps]`.
 
 ---
 
@@ -644,15 +655,16 @@ priors is a later layer. v1 stops at Hamiltonian parameters.
 
 Every study result (HDF5) carries these attributes:
 
-- the twin path;
-- the version id;
-- the twin hash;
-- the spec hash;
+- the twin path, the version id and the twin hash;
+- the model spec and its hash;
 - the unit of each dataset.
 
-Floquet and MIST caches key on (twin hash, spec hash, operating point). The
-generic HDF5 store is extracted from `MISTStorage` in step 5, after the open
-MIST work has merged.
+A study that sweeps a device parameter stores the swept axis; the twin hash is
+that of the version it started from.
+
+A file that is expensive to compute also carries a `params_hash` of everything it
+depends on, and `plan_writes` decides before a sweep what to reuse. MIST keeps
+two such hashes, so that a new pulse does not invalidate its Floquet basis.
 
 ---
 
@@ -667,7 +679,7 @@ MIST work has merged.
      duffing_to_transmon: f01(V) and alpha jointly, exact charge model;
    - then staged calibration of coupled elements.
 4. scqat importer tables.
-5. Port the studies:
+5. (done) Port the studies:
    - transfer: both graph builders are replaced by `assemble`;
    - then qq/qr coupling, parametric, floquet_hybridization and MIST.
 
@@ -720,3 +732,13 @@ MIST work has merged.
   (sec. 9).
 - several targets that sweep their own flux lines in one run sweep them at the
   same time (user, sec. 9.4).
+
+2026-12-13 (step 5):
+
+- the four transfer and parametric studies are one, `transfer`: they differed
+  only in their schedule. `duffing_to_transmon` became `transmon_from`;
+- a study's case has one file, `task.toml`, which names a twin and a version;
+- frequencies are stepped by flux, not by setting omega. `flux_for` finds the
+  flux for a wanted f01, and refuses one the qubit cannot reach;
+- the MIST field uses the f_r and chi the twin predicts, unless the task gives
+  measured ones. On paper_q1 the twin predicts chi = 65 kHz, the paper uses 74.

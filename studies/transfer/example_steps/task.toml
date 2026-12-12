@@ -1,0 +1,33 @@
+# The same transfer with the couplings always on: each qubit is tuned onto qe in turn.
+[twin]
+path    = "../../../devices/star_3q1r"
+version = "design"
+
+[model]
+q1 = "TwoLevel()"
+qe = "TwoLevel()"
+q3 = "TwoLevel()"
+re = "Fock(4)"
+
+[idle]
+q1 = 4.0
+qe = 5.0
+q3 = 6.0
+
+[run]
+excited     = ["q1"]
+t_end       = 30.0
+dt          = 0.05
+dissipation = true
+
+[[step]]
+element = "q1"
+t_on    = 0.0
+t_off   = 12.5
+f01     = 5.0           # or: flux = ... (Phi0)
+
+[[step]]
+element = "q3"
+t_on    = 12.5
+t_off   = 25.0
+f01     = 5.0

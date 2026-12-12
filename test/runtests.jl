@@ -25,21 +25,14 @@ function errmsg(f)
     error("expected an error, none was thrown")
 end
 
-# The old numerical fit, used as a reference only.
-module OldFit
-    include(joinpath(@__DIR__, "..", "studies", "duffing_to_transmon", "workflow.jl"))
-    using .DuffingToTransmonStudy: fit_transmon_params
-end
+include("reference.jl")
 
 @testset "SCQ" begin
-    @testset "twin" begin
-        include("twin/test_params.jl")
-        include("twin/test_devices.jl")
-        include("twin/test_controls.jl")
-        include("twin/test_twins.jl")
-        include("twin/test_models.jl")
-        include("twin/test_observables.jl")
-        include("twin/test_inference.jl")
-        include("twin/test_importers.jl")
+    @testset "package" begin
+        @test isempty(Test.detect_ambiguities(SCQ))
+    end
+    for f in ("params", "devices", "controls", "twins", "models", "observables", "inference",
+              "importers", "fields", "floquet", "dynamics", "store", "studies")
+        include("test_$f.jl")
     end
 end

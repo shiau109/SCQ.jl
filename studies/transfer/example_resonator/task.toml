@@ -1,0 +1,25 @@
+# A qubit under flux modulation exchanges its excitation with a resonator above it.
+[twin]
+path    = "../../../devices/flux_qubit_resonator"
+version = "design"
+
+[model]
+q1 = "TwoLevel()"
+r1 = "Fock(2)"
+
+[run]
+excited     = ["q1"]
+t_end       = 100.0
+dt          = 0.5
+dissipation = true
+dressed     = true      # start from, and observe, the dressed states
+observe     = "levels"
+
+[[modulate]]
+element  = "q1"
+flux_amp = 0.17847      # about the sweet spot: f01 moves at twice this frequency
+freq     = 0.32149
+
+[sweep]
+parameter = "modulate.freq"
+values    = { min = 0.322, max = 0.338, length = 9 }

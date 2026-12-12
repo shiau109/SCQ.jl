@@ -1,293 +1,103 @@
-# Getting Started with SCQ.jl (running studies)
+# Getting started
 
-A hands-on, operator-level guide: go from a fresh checkout to a real simulation
-run with figures, using the existing studies. This guide does **not** cover the
-library API or writing new studies -- see [Where to go next](#11-where-to-go-next).
+All commands run from the repository root. Frequencies are cyclic GHz, times ns, flux in flux quanta
+(Phi0), bias in V.
 
-Units everywhere are **GHz** (frequencies/energies) and **ns** (times), with no
-automatic factor of 2pi -- numbers are used as written.
+## Install
 
----
-
-## 1. What SCQ.jl is, and the mental model
-
-SCQ.jl is a Julia toolkit for simulating transmon qubits and circuit-QED systems
-(transmon characterization, qubit-resonator coupling, Floquet/driven analysis,
-the MIST semiclassical readout pipeline, ...). The repo root **is** the `SCQ`
-Julia package.
-
-It has two layers:
-
-- **`src/` -- the `SCQ` package (library).** Reusable primitives: component
-  parameter structs, solvers, the TOML config loader, storage helpers. Stable.
-- **`studies/<study>/` -- assembled workflows.** Each study wires
-  library primitives into one specific simulation and exposes a thin entry you
-  run. This is what you, as an operator, drive.
-
-Every study runs the same config-driven pipeline:
-
-```
-device_config.toml  (the physics)            run.jl        export.jl
-        +                          --------->  *.h5  ------->  plots/*.png
-task_config.toml    (the method)             (compute)     (figures)
+```powershell
+julia --project=. -e "using Pkg; Pkg.instantiate()"
 ```
 
-You supply two small TOML files; `run.jl` computes and writes HDF5 results;
-`export.jl` reads those results and writes figures.
+## Ask a question
 
----
+A question has four parts: a device, what you want to know, an operating point, and a model.
 
-## 2. One-time setup
+```julia
+using SCQ
 
-You need Julia installed. From the repo root (`d:\github\SCQ.jl`):
+d    = device(open_twin("devices/paper_q1"))
+spec = ModelSpec(q1 = Charge(30, 12), r1 = Fock(6))
 
-```bash
-julia --project=. -e 'using Pkg; Pkg.instantiate()'
+predict(d, :f01, :q1, OpPoint(), spec)                       # dressed by the resonator
+predict(d, :chi, [:q1, :r1], OpPoint(), spec)                # (f_r(0) - f_r(1)) / 2
+predict(d, :f01, :q1, OpPoint(q1 = (ng = 0.5,)), ModelSpec(q1 = Charge(30, 12)))   # the bare transmon
 ```
 
-`--project=.` activates the `SCQ` package at the repo root (it ships a
-`Project.toml` + `Manifest.toml`); `instantiate` downloads the exact dependency
-versions. Do this once.
+Only the elements in the model exist for that question. `?predict` lists the observables. To ask
+several questions at one point, solve once: `sp = diagonalize(assemble(d, OpPoint(), spec))`, then
+`predict(sp, :f01, :q1)`.
 
-Verify the whole toolchain with the environment check, which runs every study's
-bundled `example/` case at tiny Hilbert-space truncations:
+You know f01 and the anharmonicity and want Ec and Ej: `transmon_from(4.912, -0.215)`.
 
-```bash
-julia --project=. -e 'using Pkg; Pkg.test("SCQ")'
-```
+## Describe a device
 
-If that passes, you are ready to run any study.
-
----
-
-## 3. The case-directory model (the one thing to internalize)
-
-A study is run against a **case directory**: a folder you own, kept *outside* the
-repo, holding two fixed-name input files plus an `output/` subdir for results.
-
-```
-<case-dir>/
-  device_config.toml   # the physical model  (a copy of a devices_config/ template)
-  task_config.toml     # the simulation method + numerical truncations
-  output/              # run.jl writes *.h5 here; export.jl writes plots/*.png
-```
-
-The filenames `device_config.toml` and `task_config.toml` are **fixed** -- the
-entry looks for exactly those names. The split is deliberate:
-
-- **Device config = physics.** Component parameters: transmon `Ec, Ej, ng`;
-  resonator `omega, kappa_i`; coupling `g, X_eff`; drive `amplitude, omega_d`;
-  etc. These describe the chip. Templates live in `devices_config/`.
-- **Task config = method + convergence knobs.** Which device components to use
-  (`[target]`), Hilbert-space truncations (`n_charge_cut`, `n_energy_cut`),
-  sweep ranges, pulse shapes. Truncations are numerics, not physics, so they
-  live here -- the same device can be reused across tasks with different cutoffs.
-
-Two rules that catch people:
-
-- Names under `[target]` in the task **must match** `[components.<name>]` /
-  `[interactions.<name>]` / `[drives.<name>]` in the device file.
-- Outputs always land in `<case-dir>/output/`, never wherever you launched from.
-  Configs sit next to their outputs, so a case dir is a fully self-describing,
-  reproducible record of a run.
-
-For studies that sweep, reruns honor an **overwrite policy** in the task config
-(`ask` / `skip` / `force`).
-
----
-
-## 4. Your first run: the environment check (no arguments)
-
-Run any study's entry with **no argument** and it uses that study's bundled
-`example/` case directory -- a complete, copy-me sample. Try the simplest study:
-
-```bash
-julia studies/transmon_spectrum/run.jl      # no arg -> uses example/ case dir
-julia studies/transmon_spectrum/export.jl   # figures from the results
-```
-
-`run.jl` prints something like:
-
-```
-transmon_spectrum: 11 points x 5 levels (ej_ec_ratio)
-[done] -> .../studies/transmon_spectrum/example/output/results.h5
-```
-
-and `export.jl` then reads those results and writes
-`example/output/plots/transmon_spectrum.png`. Every study follows this split:
-`run.jl` writes `output/results.h5` (compute), `export.jl` reads it and writes
-`output/plots/*.png` (figures).
-
-> Note: a fresh `julia run.jl` recompiles the whole stack (QuantumToolbox,
-> CairoMakie) before a sub-second simulation runs, so the first call takes
-> several seconds. Section 8 shows how to avoid paying that on every run.
-
----
-
-## 5. A real run on your own case directory
-
-To run on your own parameters, build a case directory and point the entry at it:
-
-1. Make a folder anywhere outside the repo, e.g. `d:/cases/my_transmon/`.
-2. Copy a current-format device template into it as `device_config.toml`:
-   copy `devices_config/paper_q1.toml` -> `d:/cases/my_transmon/device_config.toml`.
-   (This study reads only the `[components.qubit1]` block; the resonator /
-   coupling / drive in the template are ignored. The study's own
-   `studies/transmon_spectrum/example/device_config.toml` is a trimmed,
-   guaranteed-matching alternative.)
-3. Copy the study's example task into it as `task_config.toml`:
-   copy `studies/transmon_spectrum/example/task_config.toml` ->
-   `d:/cases/my_transmon/task_config.toml`.
-4. Edit the numbers. Make sure `[target].active_component` (in the task) names a
-   `[components.<name>]` that exists in your device file, and pick the `[sweep]`
-   variable (`ng` or `ej_ec_ratio`).
-5. Run it (compute, then figures):
-
-```bash
-julia studies/transmon_spectrum/run.jl    d:/cases/my_transmon
-julia studies/transmon_spectrum/export.jl d:/cases/my_transmon
-```
-
-Results land in `d:/cases/my_transmon/output/results.h5`, figures in
-`d:/cases/my_transmon/output/plots/`. Use the same recipe for any study -- only
-the study path and which templates you copy change (see the catalog below).
-
----
-
-## 6. The study catalog
-
-All studies live under `studies/<study>/` and follow Section 5's recipe. The
-set of device parameters each study requires (its former category) is listed
-below and in the `studies/README.md` index.
-
-| Study (`studies/...`) | Computes | Task loader | Device template / required params |
-|---|---|---|---|
-| `duffing_to_transmon` | Fit `Ej/Ec(ng)` for a Duffing target; Duffing-vs-transmon spectra | `load_duffing_to_transmon_config` | Duffing oscillator `omega, alpha` |
-| `transmon_spectrum` | Eigen-spectrum vs `ng` or `Ej/Ec` (+ Duffing overlay) | `load_transmon_spectrum_config` | qubit `Ec, Ej, ng` (`paper_q1.toml`) |
-| `qr_coupling` | Static dispersive spectrum, dressed-state labels | `load_qr_coupling_config` | qubit + resonator + coupling (`paper_q1.toml`) |
-| `qq_coupling` | Static QQ / ZZ coupling, cross-Kerr (chi) | `load_qq_coupling_config` | qubit1 + qubit2 + coupling (`two_transmon.toml`) |
-| `switched_transfer` | Open-system network dynamics, step-switched couplings | `load_coupled_dynamics_config` | qubit+resonator graph (`three_transmon_resonator.toml`) |
-| `parametric_drive` | Parametric (flux-modulation) drive + sweep | `load_parametric_config` | flux-tunable qubit (+res+coupling) (`flux_transmon.toml`) |
-| `parametric_2Q1C` | Parametric 2-qubit transfer via a modulated tunable coupler | `load_parametric_2q1c_config` | 2 Duffing qubits + coupler + 3 exchange couplings (`two_qubit_one_coupler.toml`) |
-| `readout_pulse_shaping` | Shaped intracavity field (Square/TwoStep/ThreeStep) | `load_readout_config` | resonator + drive + waveguide (`paper_q1.toml`) |
-| `mist` | **MIST two-phase pipeline:** Floquet basis + projection sweep | `load_mist_config` | qubit+resonator+coupling+drive+waveguide (`paper_q1.toml`) |
-
-Two things to note:
-
-- **`duffing_to_transmon`** takes a Duffing-oscillator device (`omega, alpha`)
-  and is a characterization helper -- it also reports the fitted `Ej, Ec` at the
-  charge extremes (`ng = 0` and `ng = 0.5`).
-- **`mist`** is a multi-stage pipeline with its own sweep and overwrite
-  policy. Read `studies/mist/WORKFLOW.md` before running it; rich task
-  examples are in `studies/mist/task_config_example/`.
-
----
-
-## 7. Editing the task config: the knobs you will actually touch
-
-Open the study's `example/task_config.toml` to see exactly what it accepts. The
-transmon one is minimal:
+A twin is a directory with a `design.toml`:
 
 ```toml
-[metadata]
-experiment_name = "transmon_levels"
+[chip]
+name = "demo"
 
-[target]
-active_component = "qubit1"   # must match a [components.<name>] in the device file
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = { value = 0.20, sigma = 0.01 }      # sigma: how well you know it
+Ej_max      = { value = 18.0, sigma = 1.5 }
+d           = 0.0                                 # no sigma: an assumption, held fixed
+flux_offset = { value = 0.0, sigma = 0.1 }
+ng          = { range = [0.0, 0.5] }              # unknown within a range
 
-[simParams.qubit1]            # Hilbert-space truncations (convergence knobs)
-n_charge_cut = 30             # charge basis: -N .. +N
-n_energy_cut = 12             # energy-basis truncation
+[controls.q1_z]
+type = "flux_line"
+M    = { q1 = { value = 1.2, sigma = 0.4 } }      # Phi0 per volt
 ```
 
-What you typically change:
+What each element type takes is in the design document, sec. 6. A parameter you leave out is unknown,
+and a calculation that needs it says so.
 
-- **Truncations** (`n_charge_cut`, `n_energy_cut`): raise until results stop
-  moving; lower for quick checks. They control accuracy, not physics.
-- **Sweeps** (`[sweep]`, in studies that scan): `mode = "grid"` (Cartesian
-  product of axes with `{ min, max, length }`) or `mode = "list"` (explicit
-  points), plus `overwrite_policy = "ask" | "skip" | "force"`.
-- **Pulse shape / timing** (readout and MIST): `shape = "Square" | "TwoStep" |
-  "ThreeStep"` and a `[...timing]` block.
-- **`[target]` names**: keep them in sync with the device file.
-
-For a rich, fully-featured task config, read
-`studies/mist/task_config_example/paper_q1_v2_example.toml` (Floquet
-stage + pulse envelope + sweep). The device + task format is documented in
-`devices_config/README.md`.
-
----
-
-## 8. Fast iteration (skip per-run compile time)
-
-A fresh `julia run.jl` JIT-compiles the whole stack before the simulation runs,
-which dominates the wall time for small sims. To iterate, keep **one warm Julia
-session** and call the study's `main(case)`:
+## Evolve in time
 
 ```julia
-julia> import Pkg; Pkg.activate("."); using SCQ
-julia> include("studies/transmon_spectrum/run.jl")   # first call compiles (~8s)
-julia> main("d:/cases/my_transmon")                    # edit task_config.toml; rerun = instant
+d  = device(open_twin("devices/star_3q1r"))
+op = OpPoint(q1 = (flux = flux_for(d, OpPoint(), :q1, 4.0),), qe = (flux = flux_for(d, OpPoint(), :qe, 5.0),))
+s  = step!(Schedule(), :q1, 0, 12.5, flux_for(d, op, :q1, 5.0))      # tune q1 onto qe for 12.5 ns
+t  = 0:0.1:20
+m  = time_model(d, op, ModelSpec(q1 = TwoLevel(), qe = TwoLevel()), s, t; dissipation = true)
+r  = evolve(m, Dict(:q1 => 1), t; observables = number_operators(m.sys))
+r.expect                                                             # element x time
 ```
 
-TOML configs are re-read on every `main()` call, so tweaking parameters needs
-nothing more. To hot-reload Julia **code** edits too, start
-`julia -i dev/repl.jl` (loads Revise), then `includet(".../run.jl"); main(case)`.
-For a single throwaway run, `julia -O0 --compile=min studies/.../run.jl <case>`
-compiles fastest. (Full recipe: `CLAUDE.md` sec. 4.6.)
+## Run a study
 
----
+```powershell
+julia -t auto studies/transfer/run.jl studies/transfer/example_steps
+julia studies/transfer/export.jl studies/transfer/example_steps
+```
 
-## 9. Inspecting outputs
+With no argument a study runs its bundled example. For your own run, copy the example's `task.toml` to
+a new directory outside this repository, change `[twin] path`, and pass that directory. Results and
+figures appear in its `output/`. `studies/README.md` lists the studies; `CONVENTIONS.md` explains the
+task file.
 
-- **Data:** `<case-dir>/output/*.h5` -- HDF5 with datasets plus scalar attributes
-  (e.g. the `qq_coupling` run stores `delta`/`chi_perturb`/`zz_perturb` datasets
-  and `g`/`omega2`/`alpha1`/`alpha2` attributes).
-- **Figures:** `<case-dir>/output/plots/*.png`, written by `export.jl`.
+Starting Julia takes most of a short run. `julia -i dev/repl.jl` opens a session that stays warm:
+`include("studies/transfer/run.jl")`, then `main("path/to/case")` as often as you like.
 
-To peek at raw data in a REPL:
+## Calibrate on measurements
 
 ```julia
-using HDF5
-h5open("d:/cases/qq_coupling/output/results.h5", "r") do f
-    println(keys(f))            # datasets
-    println(read(f["delta"]))   # a dataset
-end
+tw  = open_twin("path/to/twin")                        # with a scqo.toml that translates the names
+imp = read_run(tw, "<SCQO run folder>"; sigma = Dict("f01" => 2e-5))   # prints; writes nothing
+import_records!(tw, imp)
+
+cal = calibrate(tw; free = ["q1.Ec", "q1.Ej_max", "q1.flux_offset", "q1_z.M.q1"],
+                spec = ModelSpec(q1 = Charge(15, 4)), nuisance = Dict("q1.ng" => Profile(3)))
+cal                                                    # read this before going on
+commit!(tw, cal; notes = "why this version")
 ```
 
-Because the configs live next to the outputs in the same case dir, any run is
-fully reconstructable from its folder alone.
+In the report, look at:
 
----
+- **reduced chi2**: far above 1 means the model does not describe the data, and the sigmas are too small;
+- **identifiability**: a direction below 1 is set by your prior, not by the data;
+- **another solution**: a different set of parameters fits about as well.
 
-## 10. Gotchas
-
-- **Run `Pkg.instantiate()` first.** Otherwise dependencies are missing.
-- **Errors are explicit.** A missing config file or a missing required device
-  parameter raises a clear, specific message (e.g. which `[components.*]` field
-  is absent), not a bare `KeyError` -- read it; it usually names the fix.
-- **No automatic 2pi.** TOML values are GHz/ns as written; any factor of 2pi is
-  applied by the physics code, not at load time.
-- **Filenames are fixed.** The two inputs must be named exactly
-  `device_config.toml` and `task_config.toml`.
-- **Use a current-format device template.** Templates must use the nested
-  `[components.<name>]` + `physicsParams` schema (e.g. `paper_q1.toml`). An older
-  flat `[transmon]`-style file will NOT load with the current loaders.
-- **`duffing_to_transmon` needs a Duffing device** -- its `device_config.toml`
-  holds a `DuffingOscillator` component with `omega, alpha` (not a transmon's
-  `Ec, Ej`); the study fits the equivalent `Ej, Ec` itself.
-- **No emoji** anywhere if you edit repo files (configs, code, notebooks) -- the
-  repo enforces plain ASCII (`NOTE:`, `TODO:`, `WARNING:`).
-
----
-
-## 11. Where to go next
-
-- **Interactive exploration:** most studies have a `.ipynb` notebook twin (same
-  `using SCQ`) for poking at parameters and making publication figures; the
-  notebook is optional (the two single-qubit studies are script-only).
-- **The library API** (build your own simulations from `Transmon`, `Resonator`,
-  solvers, ...): `CLAUDE.md` Module Summary (sec. 5) and `devices_config/README.md`.
-- **The rules behind the layout** (library vs studies, the case-dir model,
-  compute-vs-export split): `CONVENTIONS.md`.
-- **The MIST pipeline** in depth: `studies/mist/WORKFLOW.md`.
+Sections 8 and 9 of the design document say what is done and why.

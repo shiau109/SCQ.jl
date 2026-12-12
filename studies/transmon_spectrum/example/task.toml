@@ -1,0 +1,12 @@
+# Levels of the transmon against Ej/Ec.
+[twin]
+path    = "../../../devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(20, 5)"
+
+[sweep]
+element  = "q1"
+variable = "ej_ec_ratio"        # or "ng"
+values   = { min = 20, max = 120, length = 11 }

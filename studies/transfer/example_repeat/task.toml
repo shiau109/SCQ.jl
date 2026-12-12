@@ -1,0 +1,35 @@
+# Three identical operations on q1, against the frequency it is tuned to; the state after each.
+[twin]
+path    = "../../../devices/star_3q1r"
+version = "design"
+
+[model]
+q1 = "TwoLevel()"
+qe = "TwoLevel()"
+q3 = "TwoLevel()"
+re = "Fock(4)"
+
+[idle]
+q1 = 4.0
+qe = 5.0
+q3 = 6.0
+
+[run]
+excited     = ["q1"]
+t_end       = 480.0
+dt          = 1.0
+dissipation = true
+
+[repeat]
+element  = "q1"
+f01      = 5.0
+count    = 3
+t_start  = 200.0
+width    = 64.0
+period   = 80.0
+save_at  = "t_off"      # or "period_end"
+states   = true         # keep the density matrices
+
+[sweep]
+parameter = "repeat.f01"
+values    = { min = 4.0, max = 6.0, length = 9 }

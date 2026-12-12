@@ -1,0 +1,25 @@
+# A three-step readout pulse: fill fast, hold, empty fast.
+[twin]
+path    = "../../../devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(30, 8)"
+r1 = "Fock(6)"
+
+[at]
+r1_in = { rabi = 0.00954929659, freq = 4.912239969 }   # drive rate and frequency (GHz)
+
+[readout]
+qubit     = "q1"
+resonator = "r1"
+line      = "r1_in"
+t_end     = 6000
+dt        = 0.5
+
+[pulse]
+shape            = "three_step"        # square | two_step | three_step
+Du               = 4000
+first            = 100
+third            = 100
+phase_correction = false

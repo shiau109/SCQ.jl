@@ -1,0 +1,27 @@
+# Two coupled transmons; q1 is tunable, so their detuning can be swept.
+
+[chip]
+name = "two_transmon"
+
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = 0.19
+Ej_max      = 14.4711
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+
+[elements.q2]
+type = "transmon"
+Ec   = 0.17
+Ej   = 9.9036
+ng   = 0.0
+
+[couplings.q1_q2]
+type    = "capacitive"
+between = ["q1", "q2"]
+g       = 0.043
+
+[controls.q1_z]
+type = "flux_line"
+M    = { q1 = 1.0 }

@@ -1,152 +1,61 @@
-# SCQ.jl Conventions
+# Conventions for studies
 
-How code and simulations are organized in this repository. Read alongside
-`.github/copilot-instructions.md` (project context) and
-`studies/mist/WORKFLOW.md` (the MIST pipeline, the reference
-implementation of these conventions).
+`src/` holds what every question needs. `studies/` holds the questions. A study uses the package and
+the package never uses a study.
 
-These conventions govern the `studies/` layer. They are the target design;
-some existing folders predate them and will be migrated incrementally.
-
----
-
-## 1. Layering: library vs studies
-
-Two layers, with a one-way dependency (`studies/` depends on `src/`, never the
-reverse):
-
-- **`src/` (the `SCQ` package) = reusable primitives.** Components, solvers
-  (`Floquet`, `Semiclassical`), config parsing (`SimulationConfig`), storage
-  helpers (`MISTStorage`). General, stable, and what another user builds on.
-- **`studies/<study>/` = an assembled workflow + a thin entry.**
-  The "powerful" pipeline that wires `src/` primitives into one specific
-  simulation. Workflow code lives in the study, not in `src/`.
-
-**Promotion rule (extract-on-reuse).** A study workflow is promoted into `src/`
-only once it is mature AND needed by 2+ studies. Do not pre-abstract: start in
-the study, lift to the library when a second study actually needs it.
-
----
-
-## 2. What a "study" is
-
-A **study = one entry + one task config + one device config.** The entry need
-not be a notebook; a `.jl` script is preferred for reproducible/headless runs,
-a notebook for interactive exploration. Both just `using SCQ`.
-
-Each study **declares its required device-parameter set** -- its device-facing
-interface (e.g. "needs qubit `Ec, Ej, ng`" vs "needs qubit + resonator +
-coupling + drive"). It is defined by *which parameters a study extracts*, NOT
-by which device file it runs against: a study uses only part of a device
-config, so it can run against any device that supplies its set. Formerly this
-set was a category directory level (`studies/<category>/<study>/`); it is now
-documentation only -- a column in the `studies/README.md` index and a line in
-each study's README. There is no category-level code.
-
-### Study folder anatomy
+## A study
 
 ```
 studies/<study>/
-├── run.jl          # entry: takes ONE path (a case directory); easy to call
-├── workflow.jl     # compute pipeline, built from `using SCQ` (stable)
-├── export.jl       # data/figure export -- the "parser" (volatile, see sec. 5)
-├── README.md       # what it computes + required device-parameter set + knobs
-├── <study>.ipynb   # OPTIONAL interactive twin of run/export
-└── example/        # tracked sample case directory (env-check / template)
-    ├── device_config.toml
-    └── task_config.toml
+  workflow.jl    a module with run_case(dir): reads the case, computes, writes the results
+  run.jl         the entry: julia run.jl [<case-dir>]
+  export.jl      the figures: julia export.jl [<case-dir>]; reads results only, computes nothing
+  example/       a small case that runs in seconds (example_<x>/ when there are several)
+  README.md      what it answers, its task sections, its output
 ```
 
-The entry loads its workflow with a **local** `include("workflow.jl")` /
-`include("export.jl")` -- never a `../` cross-tree include. A study folder is
-therefore self-contained and can be copied as a starting template for a new
-study or by another user.
+A study parses no device. It opens a twin, states a model and an operating point, and calls
+`assemble`, `predict`, `evolve` and the other functions of the package.
 
----
+**When to move code into `src/`:** when a second study needs it. Until then it stays in the study.
 
-## 3. The case directory (a run)
+**When to add a study:** when the question is new. A new schedule, sweep or device is a new case of
+an existing study.
 
-The entry takes exactly **one path**: a *case directory* with fixed-name inputs
-and an `output/` subdir for results.
+## A case
 
+A case is a directory with a `task.toml`; results go to `output/` beside it. Keep real cases outside
+this repository. The first three sections are the same in every study:
+
+```toml
+[twin]
+path    = "D:/project/scq_knowledge/scq-reports/reports/crossv1/twin"   # or relative to the case
+version = "v0001"        # optional; default: the twin's HEAD. "design" for the design values
+
+[model]                  # how each element is modelled; an element left out is not modelled
+q4 = "Charge(15, 5)"     # Charge(ncut, nlevels) | Duffing(nlevels) | TwoLevel()
+r4 = "Fock(6)"
+
+[at]                     # optional; the operating point
+q4_z = 0.012             # a flux line (V)
+q4   = { ng = 0.25 }     # or an element directly: flux (Phi0), ng
 ```
-<case-dir>/                 # user-given, external, NOT committed to git
-├── device_config.toml      # fixed name (a copy of a devices_config/ template)
-├── task_config.toml        # fixed name
-└── output/                 # all results written here
-```
 
-This single mechanism provides:
+The study adds its own sections and reads them with `section` / `table_array`, which reject unknown
+keys. A sweep axis is a number, a list, or `{ min, max, length }` (`axis`). Write the version into a
+task whose results will be quoted, so that a later calibration does not change them.
 
-- **Provenance / reproducibility** -- the exact configs sit next to the outputs,
-  so a run is fully reconstructable from its folder alone.
-- **Real values stay out of git** -- the case directory is external and
-  user-provided; nothing sensitive or churny is committed.
-- **A runnable example for new users** -- the repo ships `example/`, a complete
-  sample case directory; pointing the entry at it is the environment check.
+A result must not depend on anything outside the case and the twin version.
 
-Reruns honor the overwrite policy (`ask` / `skip` / `force`).
+## Results
 
-`devices_config/` remains the central **library of reusable device templates**.
-Device files are *copied* into a case directory per run (a snapshot), which is
-how reuse (Rule 2 below) and per-run provenance coexist.
+`write_result` stores every array with its unit, and the twin path, version, twin hash and model as
+file attributes. A study with large intermediate files (`mist`) also stores a `params_hash` of
+everything the file depends on, and uses `plan_writes` to decide what to reuse or overwrite.
 
----
+Frequencies are cyclic GHz and times ns, also in files.
 
-## 4. Config rules
+## Tests
 
-1. **One device + one task config per study.**
-2. **The device config is a reusable building block.** A study extracts only the
-   parameters it needs; that required-parameter set is declared in the study
-   README and the `studies/README.md` index (sec. 2). The loader MUST validate
-   a device against it and raise a clear,
-   specific error when a required parameter is absent (e.g.
-   `"study X requires [components.qubit1].Ej, missing in <device>"`),
-   never a bare `KeyError`.
-3. **Units:** GHz / ns throughout, no auto-conversion; energies use `E = hbar w`
-   with `hbar = 1`. (See copilot-instructions sec. 4.1.)
-4. **Examples are tracked, real configs are external.** Bundled `example/`
-   configs live in the repo for the env check and as templates; real runs pass
-   an external case-directory path.
-5. **Outputs go to `<case-dir>/output/`**, declared by the case directory, not
-   hardcoded in code.
-
----
-
-## 5. Compute vs export are separate
-
-Every study has two parts that talk only through files on disk:
-
-- **`workflow.jl` (compute, stable)** -- runs the simulation, writes raw results
-  (HDF5) into `<case-dir>/output/`.
-- **`export.jl` (the "parser", volatile)** -- reads those results and produces
-  figures / derived data. Export and figure formats change often; isolating this
-  part means that churn never destabilizes compute or `src/`.
-
-`studies/mist/run.jl` (compute) vs `export.jl` (export) -- and their
-interactive twins `run_mist.ipynb` / `plot_mist.ipynb` -- are the reference
-example of this split.
-
----
-
-## 6. Environment check
-
-`Pkg.test("SCQ")` runs each study's `example/` case directory at tiny
-Hilbert-space truncations, so a new user verifies the toolchain with one command
-and CI can do the same.
-
-Each `run.jl` also exposes a `main(case)` function (behind a script guard) so a
-study can be driven from a **warm REPL** to skip per-run compile latency: start
-`julia -i dev/repl.jl`, then `includet(".../run.jl"); main(case)`. Tweaking TOML
-configs needs no Revise (they are re-read each call); Revise only hot-reloads
-Julia code edits. See copilot-instructions/CLAUDE.md sec. 4.6 for the full recipe.
-
----
-
-## 7. Code style
-
-- No emoji anywhere (source, notebooks, configs, commits). Use ASCII markers
-  (`NOTE:`, `TODO:`, `WARNING:`, `# ---`).
-- `Base.@kwdef struct` for parameter structs.
-- Sparse matrices for Hamiltonians; dense `eigen` is fine for small truncations.
-- Wrap final Hamiltonians/operators in `Qobj(...)`.
+`test/test_studies.jl` runs every study on a reduced example and checks a number that a wrong unit or
+frame would change. A new study adds itself there.

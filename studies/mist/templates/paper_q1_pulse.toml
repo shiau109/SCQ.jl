@@ -1,0 +1,43 @@
+# The paper's readout: a three-step pulse on qubit 1. Copy this into a case directory as task.toml
+# and make [twin] path point at the device.
+
+[twin]
+path    = "/path/to/SCQ.jl/devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(30, 12)"
+r1 = "Fock(6)"                    # only used to predict f_r and chi
+
+[mist]
+qubit     = "q1"
+resonator = "r1"
+f_drive   = 4.91223996936         # GHz
+
+[field]                           # the paper's measured values; leave out to use the twin's
+f_r = 4.91231493098
+chi = 7.35996119e-5
+
+[floquet]
+reference = ["adiabatic", "bare"]
+amp_step  = 0.01                  # GHz
+
+[pulse]                           # leave out for a constant drive
+shape            = "three_step"   # square | two_step | three_step
+ti               = 0
+Du               = 4000
+first            = 100
+third            = 100
+phase_correction = false
+
+[time]
+stop              = 6000          # ns
+period_multiplier = 50            # a sample every 50 drive periods
+
+[sweep]
+mode      = "grid"
+overwrite = "ask"                 # ask | skip | force
+
+[sweep.grid]
+ng  = { min = 0.0, max = 0.5, length = 92 }
+eps = { min = 0.0, max = 0.00796, length = 20 }     # drive rate, GHz

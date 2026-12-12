@@ -1,0 +1,18 @@
+# Floquet modes of the driven transmon. Tiny: a check of the toolchain, not converged.
+[twin]
+path    = "../../../devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(15, 6)"
+
+[drive]
+element   = "q1"
+freq      = 4.912239969          # GHz
+amp_step  = 0.04                 # GHz, charge drive amplitude
+amp_max   = 0.48
+reference = ["adiabatic", "bare"]
+
+[sweep]                          # both optional; default: the twin's own value
+ng          = [0.25]
+# ej_ec_ratio = { min = 20, max = 60, length = 41 }

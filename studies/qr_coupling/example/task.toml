@@ -1,0 +1,16 @@
+# Dressed levels of a transmon and its readout resonator.
+[twin]
+path    = "../../../devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(30, 5)"
+r1 = "Fock(30)"
+
+[at]
+q1 = { ng = 0.13 }
+
+[pair]
+qubit     = "q1"
+resonator = "r1"
+photons   = 5                   # shifts of |q, n> for n up to this

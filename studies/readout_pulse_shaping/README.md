@@ -1,17 +1,11 @@
 # readout_pulse_shaping
 
-Analytic intracavity-field evolution for shaped readout pulses (Square /
-TwoStep / ThreeStep) with optional amplitude + phase correction.
-Required device parameters (former category `driven_r`): resonator +
-waveguide + readout drive. See `../../CONVENTIONS.md`.
+The field in a readout resonator under a square, two-step or three-step pulse, for the qubit in 0 and
+in 1. The resonator frequencies are the dressed ones of the twin; the solution is closed form
+(`SCQ.Fields`). The field is classical: the qubit does not react to it. That is what `mist` is for.
 
-- `run.jl` / `export.jl` -- case-dir compute / figures (V(t), <n>(t), dn/dt, phase portrait)
-- `workflow.jl` -- `run_readout` (module `ReadoutStudy`), wraps `shaped_readout_field`
-- `readout_pulse_shaping.ipynb` -- interactive entry (incl. Square-limit check vs coherent_resonator_field)
-- `example/` -- env-check case dir
+`[at]` sets the drive on the resonator's line: `rabi` is the drive rate epsilon, `freq` its frequency.
+`[readout]`: `qubit`, `resonator`, `line`, `t_end`, `dt`. `[pulse]`: `shape`, `Du` (end of the main part,
+counted from `ti`), `first` and `third` (lengths of the correction steps), `phase_correction`.
 
-```bash
-julia studies/readout_pulse_shaping/run.jl
-julia studies/readout_pulse_shaping/export.jl
-```
-Conditional |g>/|e> responses: call shaped_readout_field twice with omega_d shifted by +/- chi.
+Output: `field_re`, `field_im` (qubit state x time); the photon number is their squared modulus.
