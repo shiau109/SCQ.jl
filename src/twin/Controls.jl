@@ -63,6 +63,7 @@ function OpPoint(raw::AbstractDict{<:AbstractString})
 end
 
 Base.:(==)(a::OpPoint, b::OpPoint) = a.settings == b.settings
+Base.hash(a::OpPoint, h::UInt) = hash(a.settings, hash(:OpPoint, h))    # so that `unique` and `Dict` agree with ==
 Base.isempty(op::OpPoint) = isempty(op.settings)
 
 """The TOML table of an operating point (string keys)."""

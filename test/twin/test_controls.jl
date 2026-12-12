@@ -59,4 +59,9 @@
         @test occursin("takes a voltage", errmsg(() -> resolve(d, OpPoint(; q1_z = (amp = 0.1,)))))
         @test occursin("unknown override", errmsg(() -> resolve(d, OpPoint(; q1 = (Ej = 0.1,)))))
     end
+
+    @testset "equal operating points are one key" begin
+        a, b = OpPoint(; q1_z = 0.1, q1 = (ng = 0.2,)), OpPoint(; q1 = (ng = 0.2,), q1_z = 0.1)
+        @test a == b && hash(a) == hash(b) && length(unique([a, b])) == 1
+    end
 end

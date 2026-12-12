@@ -177,9 +177,19 @@ using HDF5, JSON
         @test [r.at.settings[:c1_z] for r in rs] == [-0.02, 0.0] && all(r -> r.at.settings[:q1_z] == 0.1, rs)
         @test occursin("no flux line called zz",
                        reason(arch("qubit_spectroscopy_flux"; stated = 0.01, params = Dict("flux_component" => "zz"))))
-        # several targets, each sweeping its own line
-        two = Dict("targets" => ["Q1", "Q2"])
-        @test occursin("at the same time", reason(arch("qubit_spectroscopy_flux"; stated = 0.01, record = two)))
+        # several targets sweep their own lines at the same time, over the same values
+        two = Dict("targets" => ["Q1", "Q2"])              # Q2 drives c1_z here
+        tw2 = import_twin(replace(NAMES, "[\"zc\"]" => "[\"zc\", \"Q2\"]"))
+        multi(experiment, stated; t = tw2) = filter_records(read_run(t, fake_run(experiment, "qubit_flux_arch",
+            Dict("arch_success" => true, "redchi" => 4e-8, "sweet_spot_flux" => 0.01);
+            fit = Dict("flux_offset" => stated), record = two,
+            plotdata = Dict("sel_flux" => [-0.02, 0.0], "sel_freq_hz" => [4.8e9, 4.9e9], "sel_used" => Int8[1, 1]))))
+        both(rs) = [(r.at.settings[:q1_z], r.at.settings[:c1_z]) for r in rs]
+        @test both(multi("qubit_spectroscopy_flux", 0.01)) == [(-0.02, -0.02), (0.0, 0.0)]
+        @test all(isapprox.(collect.(both(multi("qubit_spectroscopy_flux_pulse", 0.11))), [[0.08, -0.07], [0.1, -0.05]]))
+        # a target outside the twin changes nothing in it
+        @test both(multi("qubit_spectroscopy_flux", 0.01; t = tw)) == [(-0.02, -0.05), (0.0, -0.05)]
+        # a named line is the only one swept
         @test length(filter_records(arch("qubit_spectroscopy_flux"; stated = 0.01, record = two,
                                          params = Dict("flux_component" => "z1")))) == 2
 

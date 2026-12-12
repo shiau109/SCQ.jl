@@ -374,21 +374,31 @@ function _target(names::ScqoNames, role::Symbol, t::AbstractString)
     error("unknown role $role")
 end
 
-"""The flux line a run swept."""
-function _swept_line(names::ScqoNames, t, params, ntargets)
-    c = get(params, "flux_component", nothing)
-    # Without a named line each target sweeps its own; whether several were
-    # swept together is not recorded, so their common bias is unknown.
-    c === nothing && ntargets > 1 && refuse(
-        "$ntargets targets swept their own flux lines in one run, and the run does not say whether at the same time")
-    name = c === nothing ? t : c
+function _line(names::ScqoNames, name)
     for (line, aliases) in names.flux_lines
         name in aliases && return line
     end
-    refuse("scqo.toml lists no flux line called $name")
+    return nothing
 end
 
-function _axis_origin(line, experiment, fit, center, idle)
+"""
+The flux lines a run swept; the first is the one its target is measured against.
+Without a named line (`flux_component`) every target sweeps its own, all at the
+same time and over the same values. A target whose line is not in the twin is
+left out, like any other line outside the model.
+"""
+function _swept_lines(names::ScqoNames, t, params, targets)
+    c = get(params, "flux_component", nothing)
+    name = c === nothing ? t : c
+    own = _line(names, name)
+    own === nothing && refuse("scqo.toml lists no flux line called $name")
+    c === nothing || return [own]
+    others = [_line(names, x) for x in targets if x != t]
+    return unique([own; Symbol[l for l in others if l !== nothing]])
+end
+
+"""Check the swept axis against the sweet spot that the run itself reports."""
+function _check_axis(line, experiment, fit, center, idle)
     haskey(FLUX_AXIS, experiment) || refuse("the flux axis of experiment $experiment is not known")
     origin = FLUX_AXIS[experiment] == :absolute ? 0.0 : idle[line]
     stated = get(fit, "flux_offset", get(fit, "v_offset_v", nothing))
@@ -396,7 +406,7 @@ function _axis_origin(line, experiment, fit, center, idle)
         refuse("the run puts the sweet spot at $stated V, the swept axis at $(origin + center) V: " *
                "the axis is not what $experiment normally uses")
     end
-    return origin
+    return nothing
 end
 
 """sigma in the canonical unit: the estimator's, else the one the caller assigned."""
@@ -421,8 +431,8 @@ end
 
 function _records(row::Points, data, t, ctx)
     target = _target(ctx.names, row.target, t)
-    line = _swept_line(ctx.names, t, ctx.params, ctx.ntargets)
-    origin = _axis_origin(line, ctx.experiment, ctx.fit, get(data, row.center, nothing), ctx.idle)
+    lines = _swept_lines(ctx.names, t, ctx.params, ctx.targets)
+    _check_axis(lines[1], ctx.experiment, ctx.fit, get(data, row.center, nothing), ctx.idle)
     x, y, use = data[row.flux], data[row.value], data[row.use]
     e = row.sigma === nothing ? fill(nothing, length(x)) : data[row.sigma]
     length(x) == length(y) == length(use) == length(e) || refuse("the point arrays differ in length")
@@ -431,7 +441,9 @@ function _records(row::Points, data, t, ctx)
     for i in eachindex(x)
         (use[i] == true && _number(x[i]) && _number(y[i])) || continue
         s = _sigma(row.observable, e[i], row.unit, ctx.assigned, ctx.used)
-        op = OpPoint(merge(Dict{Symbol,Any}(ctx.idle), Dict{Symbol,Any}(line => origin + x[i])))
+        # the same excursion on every swept line, each from its own origin
+        swept = Dict{Symbol,Any}(l => (FLUX_AXIS[ctx.experiment] == :absolute ? 0.0 : ctx.idle[l]) + x[i] for l in lines)
+        op = OpPoint(merge(Dict{Symbol,Any}(ctx.idle), swept))
         push!(out, Record(row.observable, target, op, to_canonical(y[i], row.unit, kind), s,
                           ctx.cooldown, Dict{String,Any}()))
     end
@@ -496,7 +508,7 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
             end
             ctx = (; names, idle, params, experiment, fit, cooldown = String(cooldown), assigned,
                    used = get!(used, est, Dict{String,Any}()),
-                   ntargets = length(get(rec, "targets", [t])))
+                   targets = String.(get(rec, "targets", [t])))
             n = 0
             for row in imp.rows
                 try

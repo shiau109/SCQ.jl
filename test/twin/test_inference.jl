@@ -255,4 +255,27 @@ using LinearAlgebra
         @test occursin("not a free parameter", go(["q2.Ec"]; start = Dict("q2.Ej" => 3.0)))
         @test occursin("no records", errmsg(() -> calibrate(d, d, Record[]; free = ["q2.Ec"], spec = s)))
     end
+
+    # Found on the first real data (CrossV1 q4, 2026-12-12): f01 known to kHz makes the
+    # Ec-Ej_max valley narrow and bent, and a symmetric SQUID puts d on its bound, where
+    # the model is flat in d. The plain Levenberg-Marquardt step converged from no start.
+    @testset "kHz records, bent valley, d at its bound" begin
+        raw = TOML.parsefile(joinpath(FIXTURES, "twin_demo", "design.toml"))
+        raw["elements"]["q1"]["d"] = Dict("range" => [0.0, 0.9])
+        raw["elements"]["q1"]["Ec"]["sigma"] = 0.02
+        prior = parse_device(raw)
+        spec = ModelSpec(q1 = Charge(15, 3))
+        truth = with_params(prior, Dict((:q1, :d) => Param(Fixed(0.0), :none), (:q1, :ng) => Param(Fixed(0.25), :none),
+            (:q1, :Ej_max) => Param(Fixed(17.2), :freq), (:q1, :flux_offset) => Param(Fixed(0.011), :flux; scope = :cooldown)))
+        base = with_params(prior, Dict((:q1, :ng) => Param(Fixed(0.25), :none)))
+        recs = [Record(:f01, [:q1], OpPoint(; q1_z = v), predict(truth, :f01, :q1, OpPoint(; q1_z = v), spec),
+                       3e-6, "CD1", Dict{String,Any}()) for v in -0.12:0.03:0.12]
+        cal = calibrate(base, prior, recs; free = ["q1.Ec", "q1.Ej_max", "q1.flux_offset", "q1_z.M.q1", "q1.d"],
+                        spec, start = Dict("q1.d" => 0.3))
+        @test cal.agreeing >= 5                                 # the rest end in the mirror image
+        @test cal.chi2_data < 0.1
+        @test estimate(cal, "q1.flux_offset").value ≈ 0.011 atol = 1e-4
+        @test estimate(cal, "q1_z.M.q1").value ≈ 0.8 atol = 2e-3
+        @test estimate(cal, "q1.d").value < 0.05
+    end
 end

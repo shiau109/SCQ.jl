@@ -214,22 +214,30 @@ function _residuals(p::Problem, x)
     return vcat(data, [(xi - s.mean) / s.sigma for (xi, s) in zip(x, p.slots) if _hasprior(s)])
 end
 
-"""Jacobian of the residuals with respect to `x / scale`, by central differences."""
-function _jacobian(p::Problem, x, r0)
+"""
+Jacobian of `R(x)` with respect to `x / scale`, by central differences; `r0 = R(x)`.
+`R` returns `nothing` where a dressed state has no name.
+"""
+function _jacobian(R::Function, x, r0, lo, hi, scale)
     J = zeros(length(r0), length(x))
-    for (j, s) in enumerate(p.slots)
-        h = 1e-5 * max(abs(x[j]), 0.1)
+    for j in eachindex(x)
+        # 1e-4 balances truncation (~1e-8) against the rounding of the eigenvalues, which at
+        # 1e-5 was already as large as the information in the weakest direction of kHz records
+        h = 1e-4 * max(abs(x[j]), 0.1)
         xp, xm = copy(x), copy(x)
-        xp[j] = min(x[j] + h, s.hi)
-        xm[j] = max(x[j] - h, s.lo)
-        rp, rm = _residuals(p, xp), _residuals(p, xm)
+        xp[j] = min(x[j] + h, hi[j])
+        xm[j] = max(x[j] - h, lo[j])
+        rp, rm = R(xp), R(xm)
         rp === nothing && (rp = r0; xp = x)      # one-sided next to an unnameable state
         rm === nothing && (rm = r0; xm = x)
         xp[j] > xm[j] || continue
-        J[:, j] = (rp .- rm) ./ (xp[j] - xm[j]) .* s.scale
+        J[:, j] = (rp .- rm) ./ (xp[j] - xm[j]) .* scale[j]
     end
     return J
 end
+
+_jacobian(p::Problem, x, r0) = _jacobian(y -> _residuals(p, y), x, r0,
+    getfield.(p.slots, :lo), getfield.(p.slots, :hi), getfield.(p.slots, :scale))
 
 # ---------------------------------------------------------------------------
 # Levenberg-Marquardt with bounds
@@ -242,41 +250,92 @@ struct Solution
     converged::Bool
 end
 
+# The model depends on the SQUID asymmetry only through d^2, so its derivative with
+# respect to d vanishes at d = 0, and a least-squares step in d is meaningless there.
+# The fitter works in u = d^2; everything outside `_minimize` sees d.
+_squared(s::Slot) = length(s.key) == 2 && s.key[2] == :d
+_inner(s::Slot, x) = _squared(s) ? x^2 : x
+_outer(s::Slot, u) = _squared(s) ? sqrt(max(u, 0.0)) : u
+
+"""
+Second-order correction to the step `v` (geodesic acceleration, Transtrum and
+Sethna 2012). When two parameters nearly compensate each other (Ec and Ej_max
+against f01 known to kHz), chi2 is a narrow bent valley; a straight step leaves
+it at once, and the fit creeps. The correction follows the bend. Zero when it
+is not small against the step, i.e. where the expansion cannot be trusted.
+`J` and `v` cover the active parameters; only the `free` ones are corrected.
+"""
+function _bend(R, r, J, v, M, free)
+    none = zeros(count(free))
+    h = 0.1
+    rh = R(h * v)
+    rh === nothing && return none
+    rvv = 2 / h * ((rh - r) / h - J * v)
+    a = -(M[free, free] \ (J[:, free]' * rvv)) / 2
+    return all(isfinite, a) && 2 * norm(a) <= 0.75 * norm(v) ? a : none
+end
+
+"""
+The minimum of the damped quadratic model within the bounds `lb <= v <= ub`: a
+component that would cross its bound is put on it and the others are solved
+again. Cutting the full step off instead leaves the others where they only
+make sense together with the part that was cut.
+"""
+function _bounded_step(M, g, lb, ub)
+    v, free = zeros(length(g)), trues(length(g))
+    while any(free)
+        v[free] = -(M[free, free] \ (g[free] + M[free, .!free] * v[.!free]))
+        out = free .& ((v .< lb) .| (v .> ub))
+        any(out) || break
+        v[out] = clamp.(v[out], lb[out], ub[out])
+        free .&= .!out
+    end
+    return v, free
+end
+
 function _minimize(p::Problem, x0; maxiter = 200)
-    x = copy(x0)
-    r = _residuals(p, x)
+    lo, hi = _inner.(p.slots, getfield.(p.slots, :lo)), _inner.(p.slots, getfield.(p.slots, :hi))
+    scale = getfield.(p.slots, :scale)
+    outer(u) = _outer.(p.slots, u)
+    R(u) = _residuals(p, outer(u))
+    done(u, r, cost, ok) = (x = outer(u); Solution(x, cost, _jacobian(p, x, r), ok))
+
+    u = _inner.(p.slots, x0)
+    r = R(u)
     r === nothing && return nothing
-    scale = [s.scale for s in p.slots]
     cost, damp = sum(abs2, r), 1e-3
-    J = _jacobian(p, x, r)
     for _ in 1:maxiter
+        J = _jacobian(R, u, r, lo, hi, scale)
         g = J' * r
         # a parameter at a bound that the fit pushes outward stays there
-        act = [!((x[j] <= s.lo && g[j] > 0) || (x[j] >= s.hi && g[j] < 0)) for (j, s) in enumerate(p.slots)]
-        any(act) || return Solution(x, cost, J, true)
-        A = J[:, act]' * J[:, act]
+        act = .!((u .<= lo .&& g .> 0) .|| (u .>= hi .&& g .< 0))
+        any(act) || return done(u, r, cost, true)
+        Ja, ga = J[:, act], g[act]
+        A = Ja' * Ja
         D = Diagonal(diag(A) .+ 1e-9 * maximum(diag(A)) .+ 1e-30)
         # The drop in chi2 a full step could still bring. Below 1e-8 the point is the optimum
         # (relative to chi2 when that is large: a bad fit's residuals amplify the rounding in J).
-        gain = dot(g[act], (A + 1e-9 * D) \ g[act])
-        gain < 1e-8 * max(1, cost) && return Solution(x, cost, J, true)
+        gain = dot(ga, (A + 1e-9 * D) \ ga)
+        gain < 1e-8 * max(1, cost) && return done(u, r, cost, true)
+        lb, ub = (lo[act] .- u[act]) ./ scale[act], (hi[act] .- u[act]) ./ scale[act]
+        move(v) = (w = copy(u); w[act] .+= scale[act] .* v; clamp.(w, lo, hi))
         while true
-            xt = copy(x)
-            xt[act] .-= scale[act] .* ((A + damp * D) \ g[act])
-            xt = clamp.(xt, getfield.(p.slots, :lo), getfield.(p.slots, :hi))
-            rt = _residuals(p, xt)
+            M = A + damp * D
+            v, free = _bounded_step(M, ga, lb, ub)
+            any(free) && (v[free] .+= _bend(w -> R(move(w)), r, Ja, v, M, free))
+            ut = move(v)
+            rt = R(ut)
             if rt !== nothing && sum(abs2, rt) < cost
-                x, r, cost = xt, rt, sum(abs2, rt)
+                u, r, cost = ut, rt, sum(abs2, rt)
                 damp = max(damp / 10, 1e-12)
                 break
             end
             damp *= 5
             # no downhill step left: accept only if what remains is statistically nothing
-            damp > 1e12 && return Solution(x, cost, J, gain < max(1e-3, 1e-6 * cost))
+            damp > 1e12 && return done(u, r, cost, gain < max(1e-3, 1e-6 * cost))
         end
-        J = _jacobian(p, x, r)
     end
-    return Solution(x, cost, J, false)
+    return done(u, r, cost, false)
 end
 
 """

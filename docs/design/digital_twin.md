@@ -485,6 +485,19 @@ version.
 (default 8) spread over the priors by a fixed sequence, so a calibration is
 reproducible. Several starts are needed because f01 is periodic in flux.
 
+Three details matter once f01 is known to kHz (found on the first real data,
+CrossV1 q4, where the plain method converged from none of 8 starts):
+
+- Ec and Ej_max nearly compensate, so chi^2 is a narrow bent valley. Each step
+  carries a second-order correction (geodesic acceleration) that follows it.
+- A parameter that reaches its bound is fixed there and the others are solved
+  again, instead of cutting the whole step off.
+- The model depends on the SQUID asymmetry only through d^2. The fitter works
+  in d^2; a fit near d = 0 has no slope in d to follow.
+
+A parameter that ends where the model is flat in it (d = 0) is reported as
+undetermined. Scan it, or fix it in the design, before committing.
+
 **Nuisance parameters** (Interval belief) are handled in one of two declared
 ways:
 
@@ -598,9 +611,9 @@ has one).
   pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
   sweet spot, the import checks the axis against it and refuses on a
   contradiction.
-- **Several targets that each sweep their own line** are refused: the run does
-  not record whether the lines moved at the same time, so the bias of the
-  others is unknown.
+- **Several targets that each sweep their own line** sweep them at the same
+  time, over the same values (user, 2026-12-12; the QM programs align all
+  targets). Every swept line enters the operating point.
 - **Quick-look model parameters are not imported.** These are the parameters
   scqat fits with approximate models, for example `qubit_flux_arch`'s
   `ec_ghz`, `ej_sum_ghz` and `asymmetry_d`. The f01(V) points are imported
@@ -705,3 +718,5 @@ MIST work has merged.
 - `chi` follows scqat: half the shift, (f_r(0) - f_r(1)) / 2 (user);
 - the unit of import is a run folder, and nothing without a sigma is imported
   (sec. 9).
+- several targets that sweep their own flux lines in one run sweep them at the
+  same time (user, sec. 9.4).
