@@ -48,6 +48,11 @@ using LinearAlgebra
         @test predict(sp, :f_r, :r1) - f ≈ chi(0) rtol = 1e-2
         full = predict(sp, :f_r, :r1; given = (q2 = 1,)) - predict(sp, :f_r, :r1)
         @test full ≈ chi(1) - chi(0) rtol = 1e-2
+        # the observable chi is (f_r(0) - f_r(1)) / 2, as in scqat's readout_freq_fidelity
+        @test predict(sp, :chi, [:q2, :r1]) ≈ -full / 2 rtol = 1e-9
+        @test predict(sp, :chi, [:r1, :q2]) ≈ -full / 2 rtol = 1e-9
+        @test predict(sp, :chi, [:q2, :r1]) > 0      # qubit below the resonator, negative alpha
+        @test occursin("one transmon and one resonator", errmsg(() -> predict(sp, :chi, [:q2, :q1])))
         @test abs(full) > 1e-5                   # not a trivially small number
     end
 
@@ -110,7 +115,7 @@ using LinearAlgebra
         spec = ModelSpec(q1 = Charge(10, 4), r1 = Fock(4))
         sys = assemble(d, op0, spec)
         @test occursin("unknown observable", errmsg(() -> predict(sys, :f02, :q1)))
-        @test occursin("step 4", errmsg(() -> predict(sys, :chi, :r1)))
+        @test occursin("2 targets", errmsg(() -> predict(sys, :chi, :r1)))
         @test occursin("not defined for q1", errmsg(() -> predict(sys, :f_r, :q1)))
         @test occursin("takes 2 targets", errmsg(() -> predict(sys, :zz, :q1)))
         @test occursin("also appears in `given`", errmsg(() -> predict(sys, :f01, :q1; given = (q1 = 1,))))

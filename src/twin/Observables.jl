@@ -24,6 +24,7 @@ which state gets the name is then an accident).
 | `f12`   | transmon q   | E(q=2) - E(q=1) |
 | `alpha` | transmon q   | f12 - f01 |
 | `f_r`   | resonator r  | E(r=1) - E(0) |
+| `chi`   | [q, r]       | (f_r(q=0) - f_r(q=1)) / 2: HALF the shift, scqat's sign |
 | `zz`    | [a, b]       | E(a=1,b=1) - E(a=1) - E(b=1) + E(0) |
 | `g01`   | [a, b]       | g * |<0|Q_a|1>| * |<0|Q_b|1>| (local, not dressed) |
 | `kappa` | resonator r  | kappa_int + kappa_ext (cyclic FWHM; not dressed) |
@@ -31,8 +32,8 @@ which state gets the name is then an accident).
 
 `E(...)` is a dressed energy; every element not named is in its ground state,
 or in the state given by the keyword `given` (e.g. `f_r` of r1 with q1
-excited: `given = (q1 = 1,)`). `chi` is defined in build step 4 together with
-the resonator importers; until then use `f_r` with `given`.
+excited: `given = (q1 = 1,)`). `chi` takes its transmon and its resonator in
+either order.
 """
 module Observables
 
@@ -119,14 +120,13 @@ end
 # predict
 # ---------------------------------------------------------------------------
 
-const _SPECTRAL = (:f01, :f12, :alpha, :f_r, :zz)
+const _SPECTRAL = (:f01, :f12, :alpha, :f_r, :chi, :zz)
 const _LOCAL = (:g01, :kappa, :T1)
 
 """The observables `predict` knows (a subset of `Records.OBSERVABLE_KIND`)."""
 const PREDICTABLE = (_SPECTRAL..., _LOCAL...)
 
 const _NOT_YET = Dict(
-    :chi    => "chi is defined in build step 4, with the resonator importers; use f_r with `given`",
     :T2star => "T2star needs a dephasing-noise model, which is not part of v1",
     :T2echo => "T2echo needs a dephasing-noise model, which is not part of v1",
 )
@@ -139,6 +139,7 @@ const _TARGET = Dict(
     :T1    => (1, ("transmon", "tunable_transmon")),
     :f_r   => (1, ("resonator",)),
     :kappa => (1, ("resonator",)),
+    :chi   => (2, ("transmon", "tunable_transmon", "resonator")),
     :zz    => (2, ("transmon", "tunable_transmon")),
     :g01   => (2, ("transmon", "tunable_transmon", "resonator")),
 )
@@ -159,6 +160,8 @@ function _check(d::Device, obs::Symbol, targets::Vector{Symbol})
         ty = element(d, t).type
         ty in types || throw(ArgumentError("$obs is not defined for $t, a $ty (it takes $(join(types, " or ")))"))
     end
+    obs == :chi && count(t -> element(d, t).type == "resonator", targets) != 1 &&
+        throw(ArgumentError("chi takes one transmon and one resonator, got $(join(targets, ", "))"))
 end
 
 _given(g::NamedTuple) = Dict{Symbol,Int}(k => Int(v) for (k, v) in pairs(g))
@@ -201,6 +204,10 @@ function predict(sp::Spectrum, obs::Symbol, target; given = (), min_overlap::Rea
     obs == :f12 && return E(t => 2) - E(t => 1)
     obs == :alpha && return (E(t => 2) - E(t => 1)) - (E(t => 1) - E())
     obs == :f_r && return E(t => 1) - E()
+    if obs == :chi                       # (f_r(q=0) - f_r(q=1)) / 2
+        a, b = targets
+        return (E(a => 1) + E(b => 1) - E() - E(a => 1, b => 1)) / 2
+    end
     if obs == :zz
         a, b = targets
         return E(a => 1, b => 1) - E(a => 1) - E(b => 1) + E()

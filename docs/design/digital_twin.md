@@ -167,6 +167,7 @@ the bare transmon; add `r1` to include its Lamb shift.
 | `f12` | transmon q | E(q=2) - E(q=1) |
 | `alpha` | transmon q | f12 - f01 |
 | `f_r` | resonator r | E(r=1) - E(0) |
+| `chi` | [q, r] | (f_r(q=0) - f_r(q=1)) / 2: half the shift, scqat's sign |
 | `zz` | [a, b] | E(a=1, b=1) - E(a=1) - E(b=1) + E(0) |
 | `g01` | [a, b] | g \|<0\|Q_a\|1>\| \|<0\|Q_b\|1>\| (local, not dressed) |
 | `kappa` | resonator r | kappa_int + kappa_ext (not dressed) |
@@ -183,7 +184,8 @@ query throws `AmbiguousLabel`: the model is at or near an avoided crossing.
   resonance the two overlaps are 0.500007 and 0.499992, so which state gets
   the name would be an accident.
 
-`chi` is defined in step 4. `T2star` and `T2echo` need a dephasing-noise model,
+`chi` is positive when the resonator moves down with the qubit excited. The
+full shift f_r(q=1) - f_r(q=0) is `-2 chi`. `T2star` and `T2echo` need a dephasing-noise model,
 which is not part of v1.
 
 ### 3.6 Record
@@ -250,7 +252,8 @@ Exported figures and tables show cyclic GHz.
 ```
 <chip>/twin/
   design.toml                               the prior: design, EM, fab values
-  records/<yyyymmdd>_<run>_<estimator>.toml one file per imported estimator run
+  scqo.toml                                 SCQO names -> twin names (sec. 9.2)
+  records/<run>_<estimator>.toml            one file per imported estimator run
   versions/v0001.toml ...                   complete calibrated snapshots
   HEAD                                      one line: the current version id
 ```
@@ -422,6 +425,7 @@ mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
 | `Observables` | `Spectrum`, dressed labels, `predict` (sec. 3.5); f01(V) through the operating point |
 | `Dynamics` | sesolve, mesolve, Floquet and semiclassical solvers on a `System` |
 | `Inference` | `calibrate(twin; free, spec, nuisance) -> Calibration` (the report), `run_plan`, `commit!(twin, cal)` -> new version |
+| `Importers` | `read_run(twin, run_folder; sigma) -> RunImport` (the report), `import_records!(twin, imp)` -> record files (sec. 9) |
 | `Store` | HDF5 result schema with units, twin and spec hashes, overwrite policy |
 | `studies/` | questions put to the twin; they parse no device files |
 
@@ -518,28 +522,97 @@ as one version. A typical order:
 
 ## 9. scqat contract
 
-- **One importer table per estimator.** It maps each `metadata.json` key to:
-  - an observable;
-  - a unit;
-  - a sigma key;
-  - an operating-point coordinate.
+### 9.1 What is read
 
-  The table is the only contract with scqat. Keys carry units in their names
-  (`alpha_hz`, `alpha_stderr_hz`, `f01_max_hz`).
-- **One shared list of observable definitions**, for example:
-  - `alpha = f12 - f01`;
-  - `kappa` is the FWHM, cyclic;
-  - which `chi` is meant (full dispersive shift or half). Fixed together with
-    the resonator estimators in step 4.
+The unit of import is one SCQO **run folder**. An scqat `*_metadata.json` alone
+does not say which element it is about, in which cooldown, or at which bias:
+
+| file of the run | what is taken from it |
+|---|---|
+| `record.json` | run id, experiment, cooldown, outcome per target, scqat version |
+| `parameters.json` | the swept flux line, the analysis options |
+| `device_before.json` | the idle bias of every flux line |
+| `result.json` | the run's own f01 (Ramsey) and its sweet spot (axis check) |
+| `analysis/<target>/*_metadata.json` | the values and their sigmas |
+| `analysis/<target>/*_plotdata.nc` | the points of a flux sweep (netCDF4 is HDF5) |
+
+```julia
+imp = read_run(tw, "<run folder>"; sigma = Dict("chi" => 5e-5))   # writes nothing
+imp                                                               # records, and what was skipped and why
+import_records!(tw, imp)                                          # writes records/*.toml
+```
+
+### 9.2 Names
+
+`scqo.toml` in the twin directory translates the names. Every flux line of the
+twin must be listed, because a bias left out of a record is read as 0 V
+(sec. 3.3). A flux line takes a list of names, since SCQO has renamed them over
+time.
+
+```toml
+device = "5Q4C"
+[elements]
+q1 = "q1"
+[resonators]
+q1 = "r1"
+[couplers]
+q1_q2 = "c12"
+[flux_lines]
+q1_z  = ["z1", "q1_z", "q1"]
+c12_z = ["zc12", "q1_q2_c_z", "q1_q2_c"]
+```
+
+### 9.3 The table
+
+`Importers.IMPORTERS`, one entry per estimator. It is the only contract with
+scqat, and it uses the observable definitions of sec. 3.5.
+
+| estimator | records | sigma |
+|---|---|---|
+| `qubit_relaxation` | T1 | stderr |
+| `qubit_echo` | T2echo | stderr |
+| `qubit_spectroscopy` | f01 | stderr of the peak |
+| `ramsey` | f01 | assigned |
+| `qubit_spectroscopy_ladder` | f12; the centre of a charge-parity doublet | stderr of the peak |
+| `qubit_flux_arch` | f01(V), the points the arch fit kept | scatter about that fit, `sqrt(redchi)` |
+| `qubit_ramsey_flux_pulse` | f01(V) | stderr per point |
+| `resonator_spectroscopy` | f_r, kappa | stderr |
+| `resonator_spectroscopy_flux` | f_r(V) | assigned |
+| `readout_freq_fidelity` | chi, f_r, kappa | assigned |
+| `pair_coupler_spectroscopy_zz` | f01 and alpha of the coupler | stderr |
+
+`qubit_spectroscopy_ladder` was written from scqat's source: no stored run of
+it was at hand. The others were checked on real 5Q4C runs, except the absolute
+axis of `qubit_spectroscopy_flux` with couplers (those early runs do not record
+the coupler bias, so they are refused) and the coupler's alpha (no stored run
+has one).
+
+### 9.4 Rules
+
+- **Nothing is guessed.** A value that cannot be placed is skipped and listed
+  with the reason: a failed fit, no sigma, an unclear axis, an unknown name.
+- **"Assigned" sigma.** scqat gives no uncertainty for these. The caller
+  assigns one, and the record file says so (`assigned_sigma`). An assigned
+  sigma never replaces one that scqat gives.
+- **The flux axis.** It is the line's voltage in `*_flux` experiments and a
+  pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
+  sweet spot, the import checks the axis against it and refuses on a
+  contradiction.
+- **Several targets that each sweep their own line** are refused: the run does
+  not record whether the lines moved at the same time, so the bias of the
+  others is unknown.
 - **Quick-look model parameters are not imported.** These are the parameters
   scqat fits with approximate models, for example `qubit_flux_arch`'s
-  `ec_ghz`, `ej_sum_ghz` and `asymmetry_d`. Their observables are imported
-  instead: sweet spot, period, `f01_max_hz`, or the f01(V) points themselves.
-- **Simulated measurement** (later): SCQ.jl writes a netCDF dataset that an
+  `ec_ghz`, `ej_sum_ghz` and `asymmetry_d`. The f01(V) points are imported
+  instead.
+- scqat is read-only on this machine. Nothing here requires changing it.
+
+### 9.5 Later
+
+- **Simulated measurement**: SCQ.jl writes a netCDF dataset that an
   scqat parser reads. The same estimator then runs on simulation and on
   experiment. This catches mismatches between definitions and biases in the
   fits.
-- scqat is read-only on this machine. Nothing here requires changing it.
 
 ---
 
@@ -627,6 +700,8 @@ MIST work has merged.
 - `Profile` weights its points by likelihood. Equal weights were tried first
   and averaged in values of ng that the records rule out.
 
-Open:
+2026-12-12 (step 4):
 
-- the definition of `chi` (step 4).
+- `chi` follows scqat: half the shift, (f_r(0) - f_r(1)) / 2 (user);
+- the unit of import is a run folder, and nothing without a sigma is imported
+  (sec. 9).

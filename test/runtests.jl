@@ -40,5 +40,6 @@ end
         include("twin/test_models.jl")
         include("twin/test_observables.jl")
         include("twin/test_inference.jl")
+        include("twin/test_importers.jl")
     end
 end
