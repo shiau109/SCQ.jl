@@ -22,7 +22,7 @@ using ..Devices
 using ..Records
 
 export Twin, open_twin, init_twin, device, version_info, versions, head, set_head!,
-       records, record_files, import_records!, commit!
+       records, record_files, import_records!, commit!, next_version
 
 const _VERSION_KEYS = ("id", "parent", "created", "method", "prior", "hash",
                        "records", "spec", "summary", "notes")
@@ -94,6 +94,13 @@ function versions(tw::Twin)
     isdir(d) || return String[]
     ids = [splitext(f)[1] for f in readdir(d) if occursin(r"^v\d{4,}\.toml$", f)]
     return sort!(ids; by = id -> parse(Int, id[2:end]))
+end
+
+"""The id the next `commit!` will use."""
+function next_version(tw::Twin)
+    existing = versions(tw)
+    n = isempty(existing) ? 1 : parse(Int, existing[end][2:end]) + 1
+    return "v" * lpad(n, 4, '0')
 end
 
 function _read_version(tw::Twin, id::AbstractString)
@@ -190,9 +197,7 @@ function commit!(tw::Twin, dev::Device; method::AbstractString,
                  notes::AbstractString = "", set_head::Bool = true)
     parent == "design" || isfile(_version_path(tw, parent)) ||
         throw(ArgumentError("parent $parent is not a version of $(tw.root)"))
-    existing = versions(tw)
-    n = isempty(existing) ? 1 : parse(Int, existing[end][2:end]) + 1
-    id = "v" * lpad(n, 4, '0')
+    id = next_version(tw)
 
     used = sort!(unique(["$(r.source["file"])#$(r.source["sha256"])" for r in records
                          if haskey(r.source, "file") && haskey(r.source, "sha256")]))

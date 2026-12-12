@@ -421,7 +421,7 @@ mode). The Rabi rate on a drive line is `Omega/2pi = rabi_per_amp * amp`.
 | `Models` | `ModelSpec`, `LocalModel`, `assemble(device, op, spec) -> System(H0, locals, c_ops, dims, drives)`; the only `2pi` |
 | `Observables` | `Spectrum`, dressed labels, `predict` (sec. 3.5); f01(V) through the operating point |
 | `Dynamics` | sesolve, mesolve, Floquet and semiclassical solvers on a `System` |
-| `Inference` | `calibrate(twin, records; free, nuisance, spec) -> new version`; report |
+| `Inference` | `calibrate(twin; free, spec, nuisance) -> Calibration` (the report), `run_plan`, `commit!(twin, cal)` -> new version |
 | `Store` | HDF5 result schema with units, twin and spec hashes, overwrite policy |
 | `studies/` | questions put to the twin; they parse no device files |
 
@@ -440,36 +440,79 @@ is deleted.
 
 ## 8. Inference (v1)
 
-- **Weighted least squares** on `(predict - value) / sigma` over the records,
-  plus a prior term `(x - mean) / sigma` for each free parameter with a
-  Gaussian belief. Design values then regularize the directions the data do
-  not constrain.
-- **Output:**
-  - the estimate;
-  - the covariance from the Jacobian at the optimum (Laplace approximation);
-  - the reduced chi^2;
-  - the residual of each record;
-  - an identifiability report: the singular values of the weighted Jacobian. A
-    direction with a tiny singular value is reported as unconstrained.
-- **Nuisance parameters** (Interval belief) are handled in one of two declared
-  ways:
-  - `profile`: fit at each grid point and report the spread of the estimates;
-  - `marginalize`: average the prediction over the interval.
-- **Exact models only.** The first calibration uses the exact charge-basis
-  transmon. For the qq_coupling example (Ej/Ec = 76), `transmon_approx` is off
-  by +8.7 MHz in f01 and +21.5 MHz in alpha. Inverting f01 = 4.912 GHz,
-  alpha = -0.215 GHz exactly gives Ec = 0.1947, Ej = 16.80, not the naive
-  Ec = 0.215, Ej = 15.28.
-- **Staged calibration plans** are a TOML list of stages. Each stage names its
-  free parameters, its record filter and its spec. A typical order:
-  1. single transmon: f01(V), alpha;
-  2. resonator: f_r, kappa;
-  3. coupling: chi -> g;
-  4. ZZ.
-- **Expensive forward models** (for example MIST thresholds against
-  experiment) run as an outer loop. Each iteration is a version, chained to the
-  previous one by `parent`, and caches key on (twin hash, spec hash).
-- **Full Bayesian inference** (MCMC) comes later, behind the same interface.
+`calibrate(twin; free, spec, nuisance, ...)` returns a `Calibration`, whose
+printed form is the report. `commit!(twin, cal)` then writes it as a version.
+Nothing is written before that.
+
+**Cost.** Weighted least squares on `(predict - value) / sigma` over the
+records, plus a prior term `(x - mean) / sigma` for each free parameter with a
+Gaussian belief. Design values then regularize the directions the data do not
+constrain. An `Interval` gives hard bounds and no prior term. A `Fixed` or
+unknown parameter, once freed, has no prior.
+
+**The prior is the design, not the current version.** A version was already
+fitted to the records, so using it as the prior would count them twice.
+`prior = "v0003"` is accepted only when none of the records went into that
+version or its ancestors. Parameters that are not free are held at their value
+in the current version.
+
+**Scopes.** A `:chip` parameter is one number for all records. A `:cooldown`
+parameter has one value per cooldown; `cooldown` says which one goes into the
+version.
+
+**Output:**
+
+- the estimates and their covariance, from the Jacobian at the optimum
+  (Laplace approximation). The version file stores the full covariance in
+  `summary`, because Ec and Ej are strongly correlated;
+- the reduced chi^2 (prior terms count as data) and the residual of each
+  record. The quoted uncertainties trust the model: well above 1, they are too
+  small;
+- an identifiability report: the singular values of the records' Jacobian with
+  each parameter in units of its prior width. Below 1, the records say less
+  than the prior about that direction;
+- `undetermined`: parameters that neither records nor prior constrain. Their
+  sigma is infinite and `commit!` refuses them;
+- other solutions within a chi^2 of 9. The flux offset and its mirror image,
+  for example, can fit equally well;
+- what is left out: held parameters whose uncertainty is not propagated.
+
+**Minimizer.** Levenberg-Marquardt with bounds, from `nstart` starting points
+(default 8) spread over the priors by a fixed sequence, so a calibration is
+reproducible. Several starts are needed because f01 is periodic in flux.
+
+**Nuisance parameters** (Interval belief) are handled in one of two declared
+ways:
+
+- `Profile(n)`: the parameter is constant but unknown. Fit at each grid value,
+  weight each fit by its likelihood `exp(-chi2 / 2)`, and add the scatter of
+  the estimates to the covariance. Values the records rule out drop out.
+- `Marginalize(n)`: the parameter moves during a measurement. Average every
+  prediction over the interval, then fit once.
+
+**Exact models only.** The first calibration uses the exact charge-basis
+transmon. For the qq_coupling example (Ej/Ec = 76), `transmon_approx` is off
+by +8.7 MHz in f01 and +21.5 MHz in alpha. Inverting f01 = 4.912 GHz,
+alpha = -0.215 GHz exactly gives Ec = 0.1947, Ej = 16.80, not the naive
+Ec = 0.215, Ej = 15.28.
+
+**Staged plans** are a TOML list of `[[stage]]` tables (`read_plan`,
+`run_plan`). Each stage names its free parameters, its record filter and its
+spec. A parameter freed again takes the earlier stage's estimate as its prior,
+and the two stages may then not share records. `commit!` writes the whole plan
+as one version. A typical order:
+
+1. single transmon: f01(V), alpha;
+2. resonator: f_r, kappa;
+3. coupling: chi -> g;
+4. ZZ.
+
+**Later:**
+
+- Expensive forward models (for example MIST thresholds against experiment)
+  run as an outer loop. Each iteration is a version, chained to the previous
+  one by `parent`, and caches key on (twin hash, spec hash).
+- Full Bayesian inference (MCMC), behind the same interface.
 
 ---
 
@@ -576,6 +619,13 @@ MIST work has merged.
 2026-12-09 (step 2):
 
 - a dressed state is named only when its overlap is at least 0.6 (sec. 3.5).
+
+2026-12-12 (step 3, sec. 8):
+
+- the prior of a calibration is the design, never a version fitted to the same
+  records;
+- `Profile` weights its points by likelihood. Equal weights were tried first
+  and averaged in values of ng that the records rule out.
 
 Open:
 

@@ -25,6 +25,12 @@ function errmsg(f)
     error("expected an error, none was thrown")
 end
 
+# The old numerical fit, used as a reference only.
+module OldFit
+    include(joinpath(@__DIR__, "..", "studies", "duffing_to_transmon", "workflow.jl"))
+    using .DuffingToTransmonStudy: fit_transmon_params
+end
+
 @testset "SCQ" begin
     @testset "twin" begin
         include("twin/test_params.jl")
@@ -33,5 +39,6 @@ end
         include("twin/test_twins.jl")
         include("twin/test_models.jl")
         include("twin/test_observables.jl")
+        include("twin/test_inference.jl")
     end
 end

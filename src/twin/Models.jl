@@ -26,7 +26,7 @@ using ..Params
 using ..Devices
 using ..Controls
 
-export Representation, Charge, Duffing, TwoLevel, Fock, ModelSpec, spec_string,
+export Representation, Charge, Duffing, TwoLevel, Fock, ModelSpec, spec_string, parse_spec,
        modelled, LocalModel, local_model, q01, System, assemble, bare_index, embed
 
 # ---------------------------------------------------------------------------
@@ -120,6 +120,35 @@ modelled(spec::ModelSpec) = sort!(collect(keys(spec.reps)))
 """A canonical one-line form of the spec, e.g. `"q1=Charge(15,6); r1=Fock(10)"`."""
 spec_string(spec::ModelSpec) = join(("$e=$(_rep_string(spec.reps[e]))" for e in modelled(spec)), "; ")
 
+function _parse_rep(s::AbstractString)
+    m = match(r"^\s*(\w+)\(\s*([^()]*)\)\s*$", s)
+    m === nothing && throw(ArgumentError("not a representation: $(repr(s)); write e.g. Charge(15,6)"))
+    args = [strip(replace(a, r"^\s*ncut\s*=" => "")) for a in split(m[2], ","; keepempty = false)]
+    n = [tryparse(Int, a) for a in args]
+    any(isnothing, n) && throw(ArgumentError("$(repr(s)): the arguments must be integers"))
+    kind = m[1]
+    kind == "Charge" && length(n) == 2 && return Charge(n...)
+    kind == "Duffing" && length(n) in (1, 2) && return Duffing(n...)
+    kind == "TwoLevel" && isempty(n) && return TwoLevel()
+    kind == "Fock" && length(n) == 1 && return Fock(n...)
+    throw(ArgumentError("unknown representation $(repr(s)); use Charge(ncut,nlevels), " *
+                        "Duffing(nlevels[,ncut=N]), TwoLevel() or Fock(n)"))
+end
+
+"""
+    parse_spec("q1=Charge(15,6); r1=Fock(10)")
+    parse_spec(Dict("q1" => "Charge(15,6)", "r1" => "Fock(10)"))
+
+A `ModelSpec` from its `spec_string` (as stored in a version) or from a TOML table.
+"""
+function parse_spec(s::AbstractString)
+    parts = [split(p, "="; limit = 2) for p in split(s, ";") if !isempty(strip(p))]
+    all(p -> length(p) == 2, parts) || throw(ArgumentError("not a model spec: $(repr(s))"))
+    return parse_spec(Dict(String(strip(p[1])) => String(p[2]) for p in parts))
+end
+parse_spec(t::AbstractDict) =
+    ModelSpec(Dict{Symbol,Representation}(Symbol(k) => _parse_rep(v) for (k, v) in t))
+
 Base.:(==)(a::ModelSpec, b::ModelSpec) = a.reps == b.reps
 Base.show(io::IO, spec::ModelSpec) = print(io, "ModelSpec(", spec_string(spec), ")")
 
@@ -172,11 +201,11 @@ function _ej(d::Device, e::Symbol, pp::PhysicalPoint)
     return ejmax * sqrt(cospi(phi)^2 + asym^2 * sinpi(phi)^2)
 end
 
-"""Exact charge-basis spectrum: energies (ascending, cyclic GHz) and eigenvectors."""
-function _charge_eigen(Ec, Ej, ng, ncut)
+"""The lowest `k` levels in the charge basis: energies (ascending, cyclic GHz) and eigenvectors."""
+function _charge_eigen(Ec, Ej, ng, ncut, k)
     n = collect(-ncut:ncut)
     H = SymTridiagonal(4Ec .* (n .- ng) .^ 2, fill(-Ej / 2, 2ncut))
-    F = eigen(H)
+    F = eigen(H, 1:min(k, length(n)))        # only what is used: 8 times faster than all
     return F.values, F.vectors, n
 end
 
@@ -201,7 +230,7 @@ function _local(d::Device, e::Symbol, pp::PhysicalPoint, rep::Union{Charge,Duffi
     Ej = _ej(d, e, pp)
     ngv = ng(pp, e)
     ncut = rep.ncut
-    vals, vecs, n = _charge_eigen(Ec, Ej, ngv, ncut)
+    vals, vecs, n = _charge_eigen(Ec, Ej, ngv, ncut, rep isa Charge ? rep.nlevels : 3)
     params = Dict(:Ec => Ec, :Ej => Ej, :ng => ngv)
     haskey(pp.values[e], :flux) && (params[:flux] = flux(pp, e))
 
