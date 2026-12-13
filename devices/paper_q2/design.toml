@@ -1,0 +1,25 @@
+# Qubit 2 of the MIST paper runs: a fixed-frequency transmon and its readout resonator.
+
+[chip]
+name = "paper_q2"
+
+[elements.q1]
+type = "transmon"
+Ec   = 0.200535228
+Ej   = 7.944148319
+ng   = 0.05
+
+[elements.r1]
+type      = "resonator"
+f         = { value = 5.112726513, source = "dressed |0> frequency 5.113093000 GHz, minus the Lamb shift of Charge(30,12)" }
+kappa_int = 0.0
+kappa_ext = 3.517324e-4
+
+[couplings.q1_r1]
+type    = "capacitive"
+between = ["q1", "r1"]
+g       = 0.027896551
+
+[controls.r1_in]
+type   = "drive_line"
+target = "r1"

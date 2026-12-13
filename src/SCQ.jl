@@ -1,43 +1,37 @@
 """
     SCQ
 
-Superconducting Circuit Quantum simulation toolkit. Bundles the component
-parameter structs and the simulation modules into one package so notebooks
-can `using SCQ` regardless of where they live in the tree (no `../module`
-relative includes).
+Simulation of superconducting circuits around a digital twin of the chip. One
+description of the device (a design, or a version calibrated on measurements)
+answers every question; see docs/design/digital_twin.md.
 
-Submodules are included in dependency order and re-exported, so all public
-names are available directly after `using SCQ`. They also remain reachable
-under their own namespace, e.g. `SCQ.Transmon`, `SCQ.SimulationConfig`.
+    Params -> Devices -> Controls -> Records -> Twins -> Importers
+                            |
+                            +-> Models -> Observables -> Inference
+                                             |
+                                             +-> Dynamics
+    Fields, Floquet                 solvers that take numbers and matrices
+    Store, Cases                    results on disk; the task file of a study
+
+Frequencies are cyclic GHz and times ns everywhere outside the Hamiltonians.
 """
 module SCQ
 
 using Reexport
 
-# --- bare components (atomic; no sibling deps) ---
-include("components/bare/Transmon.jl");              @reexport using .Transmon
-include("components/bare/Resonator.jl");             @reexport using .Resonator
-include("components/bare/Qubit.jl");                 @reexport using .Qubit
-include("components/bare/Driving.jl");               @reexport using .Driving
-include("components/bare/DuffingOscillator.jl");     @reexport using .DuffingOscillator
-
-# --- composite components (built from bare) ---
-include("components/composite/TransmonResonator.jl");  @reexport using .TransmonResonator
-include("components/composite/ResonatorWaveguide.jl"); @reexport using .ResonatorWaveguide
-include("components/composite/ExchangeCoupling.jl");    @reexport using .ExchangeCoupling
-
-# --- config loader (zero physics deps) ---
-include("SimulationConfig.jl");                     @reexport using .SimulationConfig
-
-# --- simulations ---
-include("simulations/Floquet.jl");                  @reexport using .Floquet
-include("simulations/ParametricDrive.jl");          @reexport using .ParametricDrive
-include("simulations/QR_coupling/Semiclassical.jl"); @reexport using .MISTSemiclassical
-include("simulations/QR_coupling/MISTStorage.jl");   @reexport using .MISTStorage
-
-# NOTE: the MIST orchestration workflow (run_mist_task etc.) lives in the study
-# folder (studies/mist/workflow.jl), not here. Per CONVENTIONS.md,
-# study workflows are promoted into src/ only once mature and reused by 2+
-# studies. The package provides the primitives it is built on (above).
+include("Params.jl");      @reexport using .Params
+include("Devices.jl");     @reexport using .Devices
+include("Controls.jl");    @reexport using .Controls
+include("Records.jl");     @reexport using .Records
+include("Twins.jl");       @reexport using .Twins
+include("Models.jl");      @reexport using .Models
+include("Observables.jl"); @reexport using .Observables
+include("Inference.jl");   @reexport using .Inference
+include("Importers.jl");   @reexport using .Importers
+include("Fields.jl");      @reexport using .Fields
+include("Floquet.jl");     @reexport using .Floquet
+include("Dynamics.jl");    @reexport using .Dynamics
+include("Store.jl");       @reexport using .Store
+include("Cases.jl");       @reexport using .Cases
 
 end # module SCQ

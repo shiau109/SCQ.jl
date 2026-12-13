@@ -1,0 +1,68 @@
+# Three tunable transmons in a star around qe, and a resonator on qe. For the transfer study.
+# T1 is short on purpose, so that the loss shows in a run of tens of ns.
+
+[chip]
+name = "star_3q1r"
+
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = 0.185
+Ej_max      = 26.5
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 1.6, unit = "us" }
+Tphi        = { value = 100, unit = "us" }
+
+[elements.qe]
+type        = "tunable_transmon"
+Ec          = 0.185
+Ej_max      = 26.5
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 1.6, unit = "us" }
+Tphi        = { value = 100, unit = "us" }
+
+[elements.q3]
+type        = "tunable_transmon"
+Ec          = 0.185
+Ej_max      = 26.5
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 1.6, unit = "us" }
+Tphi        = { value = 100, unit = "us" }
+
+[elements.re]
+type      = "resonator"
+f         = 7.0
+kappa_int = 0.0
+kappa_ext = { value = 1.0, unit = "MHz" }
+
+[couplings.q1_qe]
+type    = "capacitive"
+between = ["q1", "qe"]
+g       = 0.0117
+
+[couplings.qe_q3]
+type    = "capacitive"
+between = ["qe", "q3"]
+g       = 0.0117
+
+[couplings.qe_re]
+type    = "capacitive"
+between = ["qe", "re"]
+g       = 0.0153
+
+[controls.q1_z]
+type = "flux_line"
+M    = { q1 = 1.0 }
+
+[controls.qe_z]
+type = "flux_line"
+M    = { qe = 1.0 }
+
+[controls.q3_z]
+type = "flux_line"
+M    = { q3 = 1.0 }

@@ -1,26 +1,32 @@
-# studies/readout_pulse_shaping -- study workflow (compute). See ../../CONVENTIONS.md.
-#
-# Requires a driven resonator (readout; former category driven_r). Analytic
-# intracavity field for Square / TwoStep / ThreeStep readout pulses with
-# optional amp+phase correction.
+# The field in a readout resonator under a shaped pulse, for the qubit in |0> and in |1>. The two
+# resonator frequencies are the dressed ones of the twin.
 
-module ReadoutStudy
+module ReadoutPulse
 
-    using SCQ
-    export run_readout
+using SCQ
 
-    """
-        run_readout(cfg) -> NamedTuple
+function run_case(dir)
+    c = open_case(dir; sections = ("readout", "pulse"))
+    r = section(c, "readout"; required = ("qubit", "resonator", "line", "t_end", "dt"))
+    p = section(c, "pulse"; required = ("shape", "Du"), optional = ("ti", "first", "third", "phase_correction"))
+    pulse = Pulse(p["shape"]; (Symbol(k) => v for (k, v) in p if k != "shape")...)
+    q, res = Symbol(r["qubit"]), Symbol(r["resonator"])
+    sys = assemble(c.device, c.op, c.spec)
+    drive = only(x for x in sys.drives if x.line == Symbol(r["line"]))
+    sp = diagonalize(sys)
+    f = [predict(sp, :f_r, res), predict(sp, :f_r, res; given = Dict(q => 1))]
+    kappa = predict(sys, :kappa, res)
+    t = collect(0:Float64(r["dt"]):Float64(r["t_end"]))
+    runs = [pulsed_field(x - drive.freq, kappa, drive.rabi, pulse) for x in f]
+    field = [a(s) for (a, _) in runs, s in t]
+    v = [runs[1][2](s) for s in t]
+    out = write_result(results_path(c), case_provenance(c), Dict(
+        "t" => (t, "ns"), "field_re" => (real(field), ""), "field_im" => (imag(field), ""),
+        "envelope_re" => (real(v), ""), "envelope_im" => (imag(v), ""), "f_r" => (f, "GHz")),
+        attrs = Dict("kappa" => kappa, "f_drive" => drive.freq, "edges" => field_edges(pulse)))
+    println("readout_pulse_shaping: at most $(round(maximum(abs2, field); digits = 1)) photons, ",
+            "$(round(abs2(field[1, end]); sigdigits = 3)) left at the end -> ", out)
+    return out
+end
 
-    `cfg` from `load_readout_config`. Returns the `shaped_readout_field` result
-    `(t, a, n, pulse_timeamp, ti, tf)` for the configured pulse.
-    """
-    function run_readout(cfg)
-        res   = ResonatorPhyParams(;          cfg.resonator.physicsParams...)
-        wg    = ResonatorWaveguidePhyParams(; cfg.waveguide.physicsParams...)
-        drive = DrivingPhyParams(;            cfg.drive.physicsParams...)
-        pulse = PulseShapeParams(;            cfg.pulse...)
-        return shaped_readout_field(res, wg, drive, pulse)
-    end
-
-end # module ReadoutStudy
+end # module ReadoutPulse

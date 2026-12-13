@@ -1,0 +1,27 @@
+# Swap between two qubits through a coupler whose frequency is modulated near their difference.
+[twin]
+path    = "../../../devices/two_qubit_coupler"
+version = "design"
+
+[model]
+q1 = "Duffing(3)"
+q2 = "Duffing(3)"
+c  = "Duffing(3)"
+
+[idle]
+c = 4.5
+
+[run]
+excited = ["q1"]
+t_end   = 400.0
+dt      = 0.4
+observe = "levels"      # every product state; "elements": the level number of each element
+
+[[modulate]]
+element = "c"
+f01_amp = 0.08          # GHz; or: flux_amp = ... (Phi0)
+freq    = 0.0976        # GHz
+
+# [sweep]
+# parameter = "modulate.freq"
+# values    = { min = 0.090, max = 0.106, length = 17 }

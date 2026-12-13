@@ -1,0 +1,13 @@
+# ZZ of two transmons against the frequency of the tunable one.
+[twin]
+path    = "../../../devices/two_transmon"
+version = "design"
+
+[model]
+q1 = "Charge(15, 4)"
+q2 = "Charge(15, 4)"
+
+[sweep]
+pair = ["q1", "q2"]
+tune = "q1"
+f01  = { min = 3.2, max = 4.4, length = 61 }     # or: flux = ...

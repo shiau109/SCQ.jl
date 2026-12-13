@@ -1,0 +1,38 @@
+# A square photon number n(t) given directly, instead of a drive. Both qubit states see the same
+# field. Copy this into a case directory as task.toml and set [twin] path.
+
+[twin]
+path    = "/path/to/SCQ.jl/devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(30, 12)"
+
+[mist]
+qubit     = "q1"
+resonator = "r1"
+f_drive   = 4.91223996936
+
+[floquet]
+amp_step = 0.01
+
+[photons]
+ti   = 0                          # ns
+Du   = 4000                       # width at half height
+rise = 0                          # linear ramp of n(t); or: slope = 333.3 (photons per ns)
+
+[time]
+stop              = 6000
+period_multiplier = 50
+
+[sweep]
+mode      = "list"
+overwrite = "ask"
+
+[[sweep.list]]
+ng      = 0.0
+photons = 100
+
+[[sweep.list]]
+ng      = 0.25
+photons = 100

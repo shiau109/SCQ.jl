@@ -1,59 +1,31 @@
-# studies/qr_coupling -- study workflow (compute). See ../../CONVENTIONS.md.
-#
-# Requires qubit + resonator + coupling params, undriven (former category
-# coupled_qr). Static dispersive Hamiltonian:
-#   H_tr = omega_r a'a + H_t - i g (n_t - n_g)(a - a')
-# Diagonalize and label dressed eigenstates by their dominant bare |q,n>.
+# Static coupling of a transmon and a resonator: the dressed level |q,0> against the bare one, the
+# resonator frequency for every transmon level, and how it changes with the photon number.
 
-module QRCouplingStudy
+module QRCoupling
 
-    using SCQ, QuantumToolbox, LinearAlgebra
-    export run_qr_coupling, dominant_bare_state
+using SCQ
 
-    "Dominant bare |q,n> label of a composite eigenvector (tensor(transmon,res))."
-    function dominant_bare_state(v::AbstractVector, n_t::Int, n_res::Int)
-        P   = abs2.(reshape(v, n_res, n_t))   # [n+1, q+1]
-        idx = argmax(P)
-        return idx[2] - 1, idx[1] - 1, P[idx]
+function run_case(dir)
+    c = open_case(dir; sections = ("pair",))
+    p = section(c, "pair"; required = ("qubit", "resonator"), optional = ("photons",))
+    q, r, N = Symbol(p["qubit"]), Symbol(p["resonator"]), Int(get(p, "photons", 3))
+    sp = diagonalize(assemble(c.device, c.op, c.spec))
+    nq = length(sp.sys.locals[q])
+    # NaN where the level has no name (near an avoided crossing)
+    E(i, n) = try
+        dressed_energy(sp, Dict(q => i, r => n))
+    catch err
+        err isa AmbiguousLabel ? NaN : rethrow()
     end
+    full = [E(i, n) for i in 0:nq-1, n in 0:N]
+    out = write_result(results_path(c), case_provenance(c), Dict(
+        "level" => (collect(0:nq-1), ""), "photons" => (collect(0:N), ""),
+        "bare" => (sp.sys.locals[q].E, "GHz"), "dressed" => (full, "GHz"),
+        "resonator_step" => (full[:, 2:end] .- full[:, 1:end-1], "GHz"));
+        attrs = Dict("f_bare" => nominal(c.device, r, :f)))
+    println("qr_coupling: f_r(|0>) = ", full[1, 2] - full[1, 1], " GHz, chi = ",
+            (full[1, 2] - full[1, 1] - full[2, 2] + full[2, 1]) / 2 * 1e6, " kHz -> ", out)
+    return out
+end
 
-    """
-        run_qr_coupling(cfg) -> NamedTuple
-
-    `cfg` from `load_qr_coupling_config`. Returns bare transmon energies and the
-    dressed |q,0> energies (GHz, relative to ground) vs transmon level q.
-    """
-    function run_qr_coupling(cfg)
-        t_phys   = TransmonPhyParams(; cfg.qubit.physicsParams...)
-        t_sim    = TransmonSimParams(; cfg.qubit.simParams...)
-        res      = ResonatorPhyParams(; cfg.resonator.physicsParams...)
-        n_res    = cfg.resonator.simParams.dim
-        coupling = TransmonResonatorPhyParams(; cfg.coupling.physicsParams...)
-
-        H_t, n_charge, _ = build_transmon_hamiltonian(t_phys, t_sim)
-        n_t = t_sim.n_energy_cut === nothing ? size(H_t, 1) : t_sim.n_energy_cut
-        a, I_t, I_r = destroy(n_res), qeye(n_t), qeye(n_res)
-        ω_r, g, ng = res.omega, coupling.g, t_phys.ng
-
-        H_tr = ω_r * tensor(I_t, a' * a) + tensor(H_t, I_r) -
-               1im * g * tensor(n_charge - ng * I_t, a - a')
-        λ, ψ, _ = eigenstates(H_tr)
-
-        dressed_q0 = Dict{Int,Float64}()
-        for k in eachindex(λ)
-            q, n, _ = dominant_bare_state(vec(Array(ψ[k].data)), n_t, n_res)
-            if n == 0 && !haskey(dressed_q0, q)
-                dressed_q0[q] = real(λ[k] - λ[1]) / (2π)
-            end
-        end
-        q_inds = sort(collect(keys(dressed_q0)))
-
-        λ_t, _, _ = eigenstates(H_t)
-        E_bare = real.(λ_t .- λ_t[1]) ./ (2π)
-
-        return (; q_inds = q_inds,
-                  E_dressed_q0 = [dressed_q0[q] for q in q_inds],
-                  E_bare = E_bare)
-    end
-
-end # module QRCouplingStudy
+end # module QRCoupling

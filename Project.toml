@@ -1,15 +1,14 @@
 name = "SCQ"
 uuid = "fb80ccea-a042-4f3b-a62f-7a4ddc324bd3"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["shiau109 <shiau109@gmail.com>"]
 
 [deps]
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
-FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-Optim = "429524aa-4258-5aef-a3af-852621145aeb"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 QuantumToolbox = "6c2fb7c5-b903-41d2-bc5e-5a7c320b9fab"
 Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
@@ -22,8 +21,8 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 [compat]
 CairoMakie = "0.15.11"
 Dates = "1.11.0"
-FFTW = "1.10.0"
 HDF5 = "0.17.3"
+JSON = "1.6.1"
 LinearAlgebra = "1.12.0"
 Optim = "2.1.0"
 Printf = "1.11.0"
@@ -34,3 +33,10 @@ SparseArrays = "1.12.0"
 SpecialFunctions = "2.8.0"
 Statistics = "1.11.1"
 TOML = "1.0.3"
+
+[extras]
+Optim = "429524aa-4258-5aef-a3af-852621145aeb"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Optim", "Test"]

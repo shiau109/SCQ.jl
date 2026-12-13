@@ -1,0 +1,33 @@
+# One short point: a check of the toolchain, not converged.
+[twin]
+path    = "../../../devices/paper_q1"
+version = "design"
+
+[model]
+q1 = "Charge(15, 5)"
+r1 = "Fock(6)"
+
+[mist]
+qubit     = "q1"
+resonator = "r1"
+f_drive   = 4.91223996936         # GHz
+
+[field]                           # optional: a measured value instead of the twin's prediction
+f_r = 4.91231493098               # resonator with the qubit in |0>
+chi = 7.36e-5                     # (f_r(0) - f_r(1)) / 2
+
+[floquet]
+reference = ["adiabatic"]         # and/or "bare"
+amp_step  = 0.0397887357729738    # GHz
+
+[time]
+stop              = 200           # ns
+period_multiplier = 10            # one sample every 10 drive periods
+
+[sweep]
+mode      = "list"
+overwrite = "force"               # ask | skip | force
+
+[[sweep.list]]
+ng  = 0.0
+eps = 0.00318309886183791         # drive rate, GHz

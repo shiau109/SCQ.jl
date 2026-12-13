@@ -1,0 +1,29 @@
+# A tunable transmon whose flux is modulated to reach a resonator above it.
+
+[chip]
+name = "flux_qubit_resonator"
+
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = 0.181926
+Ej_max      = 17.087799
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.25
+T1          = { value = 10, unit = "us" }
+Tphi        = { value = 1, unit = "s" }
+
+[elements.r1]
+type      = "resonator"
+f         = 5.9097
+kappa_int = 0.0
+kappa_ext = 0.0006366
+
+[couplings.q1_r1]
+type    = "capacitive"
+between = ["q1", "r1"]
+g       = 0.0294
+
+[controls.q1_z]
+type = "flux_line"
+M    = { q1 = 1.0 }

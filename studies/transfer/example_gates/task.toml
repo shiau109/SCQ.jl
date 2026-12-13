@@ -1,0 +1,36 @@
+# Move an excitation q1 -> qe -> q3 by switching the couplings, all qubits at 4 GHz.
+[twin]
+path    = "../../../devices/star_3q1r"
+version = "design"
+
+[model]
+q1 = "TwoLevel()"
+qe = "TwoLevel()"
+q3 = "TwoLevel()"
+re = "Fock(4)"
+
+[idle]                  # bare f01 (GHz); sets each element's flux
+q1 = 4.0
+qe = 4.0
+q3 = 4.0
+
+[run]
+excited     = ["q1"]
+t_end       = 45.0
+dt          = 0.1
+dissipation = true
+
+[[gate]]                # a full swap takes 1 / (4 g01) = 15.4 ns here
+coupling = "q1_qe"
+t_on     = 0.0
+t_off    = 15.4
+
+[[gate]]
+coupling = "qe_q3"
+t_on     = 15.4
+t_off    = 30.8
+
+[[gate]]
+coupling = "qe_re"
+t_on     = 30.8
+t_off    = 40.0
