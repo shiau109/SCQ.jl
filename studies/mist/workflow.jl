@@ -122,7 +122,7 @@ end
 """A result file depends on everything."""
 result_hash(k) = params_hash(k.c.device, k.c.version, k.spec, k.f_d, k.g, k.f_r, k.chi, k.kappa, k.refs, k.amp_step, k.times,
     k.pulse === nothing ? nothing : [string(getfield(k.pulse, n)) for n in fieldnames(Pulse)], k.photons,
-    [collect(values(p)) for p in k.points])
+    [collect(values(p)) for p in k.points], RELTOL, ABSTOL)
 
 # ---------------------------------------------------------------------------
 # Stage 1: Floquet basis
@@ -179,6 +179,10 @@ end
 # Stage 2: evolution and projection
 # ---------------------------------------------------------------------------
 
+# The solver's tolerances. The defaults (reltol 1e-6) let the norm of |1> drift by 2e-3 over
+# 8000 ns of a 5 GHz drive.
+const RELTOL, ABSTOL = 1e-9, 1e-11
+
 """States (time x level) of the transmon prepared in level `s` under the field `alpha`."""
 function evolve_driven(k, sys, s, alpha, edges)
     X = Qobj(Matrix{ComplexF64}(sys.locals[k.q].Q))
@@ -187,7 +191,8 @@ function evolve_driven(k, sys, s, alpha, edges)
     psi = zeros(ComplexF64, size(sys.H0, 1))
     psi[s+1] = 1
     stops = filter(t -> 0 < t < k.times[end], edges)
-    sol = sesolve(H, Qobj(psi), k.times; progress_bar = Val(false), maxiters = 10^8, tstops = stops)
+    sol = sesolve(H, Qobj(psi), k.times; progress_bar = Val(false), maxiters = 10^8, tstops = stops,
+                  reltol = RELTOL, abstol = ABSTOL)
     return permutedims(reduce(hcat, (x.data for x in sol.states)))
 end
 

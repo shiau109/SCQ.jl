@@ -56,7 +56,17 @@ point does not depend on the other points of the list.
 
 ## Compared with the version before 2026-12-13
 
-The numbers agree: populations to 2.5e-6 (the solver's tolerance), checked on a constant drive, a
-three-step pulse on a grid, and a given photon number. One thing is different on purpose: with a
-constant drive, |1> now sees the resonator at its own frequency, as it already did with a pulse. Old
-files stay readable, but their hashes do not match, so a rerun recomputes them.
+The numbers agree. With the old solver tolerances, populations matched to 2.5e-6 on a constant
+drive, a three-step pulse on a grid, and a given photon number. On the paper's ThreeStep run
+(paper_q1, 12 levels, 8000 ns, ng = 0, 0.25 and 0.5, all 21 amplitudes) the populations after the
+pulse agree to 0.0076 with the old tolerances and to 0.0099 with the new ones.
+
+Two things are different on purpose:
+
+- With a constant drive, |1> now sees the resonator at its own frequency, as it already did with a
+  pulse.
+- The solver runs at reltol 1e-9 (the default was 1e-6). The default let the norm of |1> grow by
+  2.2e-3 over 8000 ns, so a population could read 1.003; now the drift is 2e-6. This moves results
+  after the pulse by up to 0.006.
+
+Old files stay readable, but their hashes do not match, so a rerun recomputes them.
