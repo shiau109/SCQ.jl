@@ -490,11 +490,22 @@ version.
   sigma is infinite and `commit!` refuses them;
 - other solutions within a chi^2 of 9. The flux offset and its mirror image,
   for example, can fit equally well;
+- how many starting points reached the solution. When only one did, a better
+  solution may have been missed;
 - what is left out: held parameters whose uncertainty is not propagated.
 
 **Minimizer.** Levenberg-Marquardt with bounds, from `nstart` starting points
 (default 8) spread over the priors by a fixed sequence, so a calibration is
-reproducible. Several starts are needed because f01 is periodic in flux.
+reproducible. Several starts are needed because f01 is periodic in flux. A point
+where the model has no answer (a dressed state without a name, Ej = 0) is
+replaced by the next one of the sequence.
+
+With several elements there is a second reason. At a crossing of two elements
+the dressed states lose their names, so a fit that starts with the coupler above
+the qubit cannot reach a solution with the coupler below it. The starts are
+therefore sorted by the order of the elements' frequencies at the operating
+points, and each of the (at most 4) most likely orders gets `nstart` of them.
+They run in rounds that drop the worse half, on Julia's threads (`julia -t 4`).
 
 Three details matter once f01 is known to kHz (found on the first real data,
 CrossV1 q4, where the plain method converged from none of 8 starts):
@@ -506,8 +517,15 @@ CrossV1 q4, where the plain method converged from none of 8 starts):
 - The model depends on the SQUID asymmetry only through d^2. The fitter works
   in d^2; a fit near d = 0 has no slope in d to follow.
 
-A parameter that ends where the model is flat in it (d = 0) is reported as
-undetermined. Scan it, or fix it in the design, before committing.
+A d without a prior that ends at 0, where the model is flat in it, is reported
+as undetermined. Give it a prior (`{ value = 0.0, sigma = 0.3 }`), scan it, or
+fix it in the design, before committing.
+
+The Laplace approximation does not hold for d next to 0: the slope in d is zero
+there, so d looks independent of M, while a larger d in truth comes with a
+larger M. Within 10 sigma of 0 the other parameters therefore follow d^2 along
+the valley and the posterior of d is integrated numerically. On 2X2Q this took
+the sigma of M from 0.001 to 0.045 Phi0/V; refits at fixed d give 0.041.
 
 **Nuisance parameters** (Interval belief) are handled in one of two declared
 ways:
@@ -528,12 +546,23 @@ Ec = 0.215, Ej = 15.28.
 `run_plan`). Each stage names its free parameters, its record filter and its
 spec. A parameter freed again takes the earlier stage's estimate as its prior,
 and the two stages may then not share records. `commit!` writes the whole plan
-as one version. A typical order:
+as one version.
 
-1. single transmon: f01(V), alpha;
-2. resonator: f_r, kappa;
-3. coupling: chi -> g;
-4. ZZ.
+**Parameters that dress each other belong in one stage.** A coupling fitted
+after the qubit moves the qubit. On 2X2Q, q1 alone, then r1, then chi -> g left
+the f01 of q1 2.3 MHz (114 sigma) and the f_r of r1 1.9 MHz off in the q1 + r1
+model. `shifted_records` predicts every record again with the finished plan, in
+the models of its own and of later stages that hold the same elements or more,
+and `commit!` refuses the plan when a pull moved by more than 3. (Versions that
+are committed one after another are not checked against each other.) The record
+filter `elements = ["q1", "r1"]` takes every record that uses no other element.
+A typical order:
+
+1. each transmon with its resonator: f01(V), alpha, f_r, chi;
+2. rates: kappa, T1;
+3. each pair with its coupler: ZZ and f01 against the coupler. Their f01 needs
+   the resonators in the model as well, or an Ej_max that takes up their shift
+   and is not committed.
 
 **Later:**
 
@@ -583,8 +612,12 @@ q1 = "r1"
 q1_q2 = "c12"
 [flux_lines]
 q1_z  = ["z1", "q1_z", "q1"]
-c12_z = ["zc12", "q1_q2_c_z", "q1_q2_c"]
+c12_z = ["zc12", "q1_q2_c_z", "q1_q2_c", "q1_q2"]
 ```
+
+A sweep that names no line is one of the target's own line, looked up by the
+name of the target. So the list holds the qubit's name (`q1`), and the pair's
+(`q1_q2`) for the line of its coupler.
 
 ### 9.3 The table
 
@@ -604,6 +637,7 @@ scqat, and it uses the observable definitions of sec. 3.5.
 | `resonator_spectroscopy_flux` | f_r(V) | assigned |
 | `readout_freq_fidelity` | chi, f_r, kappa | assigned |
 | `pair_coupler_spectroscopy_zz` | f01 and alpha of the coupler | stderr |
+| `zz_ramsey` | zz(V of the coupler), without the points whose fringe may have folded | stderr per point |
 
 `qubit_spectroscopy_ladder` was written from scqat's source: no stored run of
 it was at hand. The others were checked on real 5Q4C runs, except the absolute
@@ -622,9 +656,16 @@ has one).
   pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
   sweet spot, the import checks the axis against it and refuses on a
   contradiction.
-- **Several targets that each sweep their own line** sweep them at the same
-  time, over the same values (user, 2026-12-12; the QM programs align all
-  targets). Every swept line enters the operating point.
+- **Several targets that each sweep their own line** sweep them over the same
+  values: at the same time on QM (user, 2026-12-12; the programs align all
+  targets), one after another on Qblox, where the other lines stand at idle
+  meanwhile. `SWEEPS_TOGETHER` says which, by the run's `backend`; every line
+  that moved enters the operating point. A backend that is not listed is refused.
+- **A fringe that may have folded is left out.** A Ramsey frequency is a
+  magnitude and is sampled: past 0 or the Nyquist limit it comes back as its
+  mirror image, and a ZZ taken from it changes sign. The import walks the sweep
+  from the idle bias outwards and stops where a value is within one resolution
+  of a limit, or where its mirror image continues the sweep better.
 - **Quick-look model parameters are not imported.** These are the parameters
   scqat fits with approximate models, for example `qubit_flux_arch`'s
   `ec_ghz`, `ej_sum_ghz` and `asymmetry_d`. The f01(V) points are imported
@@ -732,6 +773,18 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
   (sec. 9).
 - several targets that sweep their own flux lines in one run sweep them at the
   same time (user, sec. 9.4).
+
+2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
+`fix/twin-calibration`):
+
+- parameters that dress each other are fitted in one stage, and `commit!`
+  refuses a plan that spoiled its own earlier stages (sec. 8);
+- starting points cover the orders of the elements' frequencies (sec. 8);
+- next to d = 0 the covariance is integrated, not linearized (sec. 8);
+- whether several targets sweep together depends on the backend (sec. 9.4);
+- open: on 2X2Q a volt of standing bias moves the flux 1.42 to 1.46 times as
+  much as a volt of pulse, cause unknown. `M` is one number per line, so a
+  twin fitted to pulses is wrong at another idle bias of that chip.
 
 2026-12-13 (step 5):
 

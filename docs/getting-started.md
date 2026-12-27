@@ -89,7 +89,8 @@ imp = read_run(tw, "<SCQO run folder>"; sigma = Dict("f01" => 2e-5))   # prints;
 import_records!(tw, imp)
 
 cal = calibrate(tw; free = ["q1.Ec", "q1.Ej_max", "q1.flux_offset", "q1_z.M.q1"],
-                spec = ModelSpec(q1 = Charge(15, 4)), nuisance = Dict("q1.ng" => Profile(3)))
+                spec = ModelSpec(q1 = Charge(15, 4)), nuisance = Dict("q1.ng" => Profile(3)),
+                records = records(tw; observable = "f01", target = "q1"))
 cal                                                    # read this before going on
 commit!(tw, cal; notes = "why this version")
 ```
@@ -98,6 +99,11 @@ In the report, look at:
 
 - **reduced chi2**: far above 1 means the model does not describe the data, and the sigmas are too small;
 - **identifiability**: a direction below 1 is set by your prior, not by the data;
-- **another solution**: a different set of parameters fits about as well.
+- **another solution**: a different set of parameters fits about as well;
+- **starting points**: when only one reached the solution, try a larger `nstart`.
+
+Fit parameters that dress each other together, for example a qubit, its resonator and their
+coupling. A staged plan (`run_plan`) selects their records with `elements = ["q1", "r1"]`.
+Start Julia with threads (`julia -t 4`) when the model has several elements.
 
 Sections 8 and 9 of the design document say what is done and why.
