@@ -70,11 +70,13 @@ q1 = "r1"
 q1_q2 = "c12"
 [flux_lines]               # flux line of the twin = the names SCQO uses for it
 q1_z  = ["z1", "q1_z", "q1"]
-c12_z = ["zc12", "q1_q2_c_z", "q1_q2_c"]
+c12_z = ["zc12", "q1_q2_c_z", "q1_q2_c", "q1_q2"]
 ```
 
 Every flux line of the twin must be listed: a bias that is left out of a
-record would be read as 0 V.
+record would be read as 0 V. A sweep that names no line is one of the target's
+own line and is looked up by the target's name, so list that too: the qubit
+(`q1`), or the pair (`q1_q2`) for the line of its coupler.
 """
 function read_names(tw::Twin)
     path = joinpath(tw.root, "scqo.toml")
@@ -143,7 +145,7 @@ end
 """One number per target, measured at the idle bias. `sigma = nothing`: scqat gives none."""
 struct Scalar
     observable::Symbol
-    target::Symbol                     # :element, :resonator, :coupler or :readout ([element, resonator])
+    target::Symbol                     # :element, :resonator, :coupler, :pair or :readout ([element, resonator])
     value::String
     sigma::Union{String,Nothing}
     unit::String
@@ -262,6 +264,50 @@ function _resonator_flux(r::Reading)
 end
 
 """
+Which points of a sweep of fringe frequencies can be trusted. A fringe frequency
+is a magnitude and is sampled: past 0 or past the Nyquist limit it folds back,
+and its own fit does not show it. The walk goes from the point nearest to
+`x = 0` outwards, and ends where the value is within one resolution of a limit,
+or where its mirror image in a limit continues the two points before it better
+than the value itself. Everything further out is left out too.
+"""
+function _unfolded(x, f, resolution, nyquist)
+    ok = falses(length(f))
+    order = sortperm(x)
+    start = argmin(abs.(x[order]))
+    for side in (start:length(order), start:-1:1)
+        before = Float64[]
+        for k in side
+            i = order[k]
+            v = f[i]
+            _number(v) || continue                          # not fitted: say nothing, walk on
+            resolution < v < nyquist - resolution || break
+            line = isempty(before) ? v : length(before) == 1 ? before[end] : 2before[end] - before[end-1]
+            min(abs(-v - line), abs(2nyquist - v - line)) < abs(v - line) && break
+            ok[i] = true
+            push!(before, v)
+        end
+    end
+    return ok
+end
+
+# ZZ against the coupler, from two Ramsey fringes per point.
+function _zz_ramsey(r::Reading)
+    t = sort!(Float64.(_plotdata(r, ("time",))["time"]))
+    length(t) > 1 || refuse("a single idle time")
+    res, nyquist = get(r.meta, "resolution_hz", nothing), 1 / (2 * maximum(diff(t)))
+    _number(res) || refuse("no frequency resolution")
+    x = Float64.(r.meta["flux"])
+    ok = _unfolded(x, r.meta["f0"], res, nyquist) .& _unfolded(x, r.meta["f1"], res, nyquist)
+    why = "a fringe is missing, or may have folded at 0 or at the Nyquist limit " *
+          "($(round(nyquist / 1e6; digits = 2)) MHz)"
+    any(ok) || refuse("no usable point: " * why)
+    d = merge(Dict{String,Any}(r.meta), Dict{String,Any}("unfolded" => ok))
+    all(ok) || (d["left_out"] = "$(count(!, ok)) of $(length(ok)) points left out: " * why)
+    return d
+end
+
+"""
 The importer of each scqat estimator (by estimator name). An estimator that is
 not here is not imported. Quick-look model parameters (Ec, Ej, d, g fitted with
 approximate formulas) are left out on purpose.
@@ -293,6 +339,8 @@ const IMPORTERS = Dict{String,Importer}(
         Points(:f01, :element, "flux_bias", "f01_hz", "delta_f_stderr_hz", "valid", "Hz", "center")], _ramsey_flux),
     "resonator_spectroscopy_flux" => Importer([
         Points(:f_r, :resonator, "flux_bias", "center_full_freq", nothing, "good", "Hz", "center")], _resonator_flux),
+    "zz_ramsey" => Importer([
+        Points(:zz, :pair, "flux", "zz", "zz_stderr", "unfolded", "Hz", "center")], _zz_ramsey),
 )
 
 """
@@ -305,7 +353,16 @@ const FLUX_AXIS = Dict{String,Symbol}(
     "resonator_spectroscopy_flux"   => :absolute,
     "qubit_spectroscopy_flux_pulse" => :from_idle,
     "qubit_ramsey_flux_pulse"       => :from_idle,
+    "pair_zz_ramsey_coupler"        => :from_idle,
 )
+
+"""
+Whether a backend sweeps the own lines of several targets at the same time
+(`true`) or measures the targets one after another, the other lines at idle
+(`false`). Read from the probes of the experiments in `FLUX_AXIS` (scqo-qm:
+one multiplexed batch; scqo-qblox: one sub-schedule per target, in series).
+"""
+const SWEEPS_TOGETHER = Dict{String,Bool}("qm" => true, "qblox" => false)
 
 # ---------------------------------------------------------------------------
 # Reading a run
@@ -371,7 +428,17 @@ function _target(names::ScqoNames, role::Symbol, t::AbstractString)
     role == :resonator && return [pick(names.resonators, "resonator")]
     role == :coupler && return [pick(names.couplers, "coupler")]
     role == :readout && return [pick(names.elements, "element"), pick(names.resonators, "resonator")]
+    role == :pair && return _members(names, t)
     error("unknown role $role")
+end
+
+"""The two transmons of an SCQO pair, whose name is its members' names joined by `_`."""
+function _members(names::ScqoNames, pair::AbstractString)
+    known(x) = haskey(names.elements, x)
+    cut = [(pair[1:prevind(pair, i)], pair[nextind(pair, i):end]) for i in findall('_', pair)]
+    hits = [(a, b) for (a, b) in cut if known(a) && known(b)]
+    length(hits) == 1 || refuse("$pair is not two names of scqo.toml's [elements] joined by _")
+    return [names.elements[only(hits)[1]], names.elements[only(hits)[2]]]
 end
 
 function _line(names::ScqoNames, name)
@@ -382,19 +449,24 @@ function _line(names::ScqoNames, name)
 end
 
 """
-The flux lines a run swept; the first is the one its target is measured against.
-Without a named line (`flux_component`) every target sweeps its own, all at the
-same time and over the same values. A target whose line is not in the twin is
+The flux lines that moved while target `t` was measured; the first is the one it
+is measured against. Without a named line (`flux_component`) every target sweeps
+its own, over the same values: at the same time or one after another, depending
+on the backend (`SWEEPS_TOGETHER`). A target whose line is not in the twin is
 left out, like any other line outside the model.
 """
-function _swept_lines(names::ScqoNames, t, params, targets)
+function _swept_lines(names::ScqoNames, t, params, targets, backend)
     c = get(params, "flux_component", nothing)
     name = c === nothing ? t : c
     own = _line(names, name)
-    own === nothing && refuse("scqo.toml lists no flux line called $name")
+    own === nothing && refuse("scqo.toml lists no flux line called $name" *
+        (c === nothing ? " (a sweep of a target's own line is looked up by the target's name)" : ""))
     c === nothing || return [own]
-    others = [_line(names, x) for x in targets if x != t]
-    return unique([own; Symbol[l for l in others if l !== nothing]])
+    others = Symbol[l for l in (_line(names, x) for x in targets if x != t) if l !== nothing && l != own]
+    isempty(others) && return [own]
+    haskey(SWEEPS_TOGETHER, backend) || refuse("several targets sweep their own lines, and whether backend " *
+        "$backend does that at the same time is not known")
+    return SWEEPS_TOGETHER[backend] ? unique([own; others]) : [own]
 end
 
 """Check the swept axis against the sweet spot that the run itself reports."""
@@ -431,7 +503,7 @@ end
 
 function _records(row::Points, data, t, ctx)
     target = _target(ctx.names, row.target, t)
-    lines = _swept_lines(ctx.names, t, ctx.params, ctx.targets)
+    lines = _swept_lines(ctx.names, t, ctx.params, ctx.targets, ctx.backend)
     _check_axis(lines[1], ctx.experiment, ctx.fit, get(data, row.center, nothing), ctx.idle)
     x, y, use = data[row.flux], data[row.value], data[row.use]
     e = row.sigma === nothing ? fill(nothing, length(x)) : data[row.sigma]
@@ -508,13 +580,15 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
             end
             ctx = (; names, idle, params, experiment, fit, cooldown = String(cooldown), assigned,
                    used = get!(used, est, Dict{String,Any}()),
-                   targets = String.(get(rec, "targets", [t])))
+                   targets = String.(get(rec, "targets", [t])),
+                   backend = something(get(rec, "backend", nothing), "(not recorded)"))
             n = 0
             for row in imp.rows
                 try
                     rs = _records(row, data, t, ctx)
                     append!(get!(found, est, Record[]), rs)
                     n += length(rs)
+                    haskey(data, "left_out") && skip(data["left_out"], row.observable)
                 catch err
                     err isa Refuse || rethrow()
                     skip(err.reason, row.observable)

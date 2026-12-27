@@ -23,9 +23,10 @@ Rules:
   term. `Fixed` or unknown, once freed, has no prior at all.
 - A `:cooldown` parameter has one value per cooldown of the records; a `:chip`
   parameter is shared by all of them.
-- The covariance is the Laplace approximation at the optimum. It trusts the
-  records' sigmas and the model: when `chi2_red` is well above 1, the quoted
-  uncertainties are too small.
+- The covariance is the Laplace approximation at the optimum, except along a
+  SQUID asymmetry near 0 (see `_covariance`). It trusts the records' sigmas and
+  the model: when `chi2_red` is well above 1, the quoted uncertainties are too
+  small.
 """
 module Inference
 
@@ -42,7 +43,8 @@ using ..Observables
 
 import ..Twins: commit!
 
-export transmon_from, Profile, Marginalize, Calibration, Estimate, calibrate, estimate, run_plan, read_plan
+export transmon_from, Profile, Marginalize, Calibration, Estimate, calibrate, estimate, run_plan, read_plan,
+       shifted_records
 
 # ---------------------------------------------------------------------------
 # Nuisance parameters
@@ -202,12 +204,15 @@ function _predictions(p::Problem, x)
     return out
 end
 
-"""Weighted residuals (records, then priors); `nothing` where a dressed state has no name."""
+"""
+Weighted residuals (records, then priors); `nothing` where the model has no answer: a dressed state
+without a name, or a transmon without a Josephson energy.
+"""
 function _residuals(p::Problem, x)
     pred = try
         _predictions(p, x)
     catch err
-        err isa AmbiguousLabel || rethrow()
+        err isa Union{AmbiguousLabel,NotATransmon} || rethrow()
         return nothing
     end
     data = [(q - r.value) / r.sigma for (q, r) in zip(pred, p.records)]
@@ -216,7 +221,7 @@ end
 
 """
 Jacobian of `R(x)` with respect to `x / scale`, by central differences; `r0 = R(x)`.
-`R` returns `nothing` where a dressed state has no name.
+`R` returns `nothing` where the model has no answer.
 """
 function _jacobian(R::Function, x, r0, lo, hi, scale)
     J = zeros(length(r0), length(x))
@@ -228,7 +233,7 @@ function _jacobian(R::Function, x, r0, lo, hi, scale)
         xp[j] = min(x[j] + h, hi[j])
         xm[j] = max(x[j] - h, lo[j])
         rp, rm = R(xp), R(xm)
-        rp === nothing && (rp = r0; xp = x)      # one-sided next to an unnameable state
+        rp === nothing && (rp = r0; xp = x)      # one-sided next to a point without an answer
         rm === nothing && (rm = r0; xm = x)
         xp[j] > xm[j] || continue
         J[:, j] = (rp .- rm) ./ (xp[j] - xm[j]) .* scale[j]
@@ -363,22 +368,138 @@ function _starts(p::Problem, x0, n)
     return out
 end
 
+"""
+The order in frequency of the elements' own f01, at every operating point of the
+records. Two starting points with different orders are separated by a crossing,
+where dressed states lose their names: the fit cannot walk from one to the other.
+"""
+function _order(p::Problem, x)
+    out = Vector{Int}[]
+    els = modelled(p.spec)
+    for g in p.groups
+        r = p.records[g[1]]
+        dev = with_params(p.base, _updates(p, x, r.cooldown))
+        isempty(p.averaged[1]) || (dev = _fixed(dev, p.averaged[1]))
+        pp = resolve(dev, r.at)
+        f = [(E = local_model(dev, e, pp, p.spec.reps[e]).E; length(E) > 1 ? E[2] : 0.0) for e in els]
+        push!(out, sortperm(f))
+    end
+    return unique(out)
+end
+
+"""How many orders of the elements get starting points of their own."""
+const _MAX_ORDERS = 4
+
+"""
+The starting points to fit from: the first `n` usable ones of each order of the
+elements (`_order`), for the `_MAX_ORDERS` orders the priors make most likely,
+and `x0`. A single element has one order, hence `n` points. A point where the
+model has no answer is replaced by the next one of the sequence.
+"""
+function _usable_starts(p::Problem, x0, n)
+    n == 1 && return [copy(x0)]
+    single = length(modelled(p.spec)) == 1
+    orders = Vector{Vector{Int}}[]
+    found = Dict{Vector{Vector{Int}},Vector{Vector{Float64}}}()
+    for x in _starts(p, x0, 20n)
+        _residuals(p, x) === nothing && continue
+        o = single ? Vector{Int}[] : _order(p, x)
+        haskey(found, o) || push!(orders, o)
+        push!(get!(found, o, Vector{Float64}[]), x)
+        single && length(found[o]) == n && break
+    end
+    isempty(orders) && return [copy(x0)]
+    sort!(orders; by = o -> -length(found[o]))              # stable: ties stay in order of appearance
+    out = reduce(vcat, [first(found[o], n) for o in first(orders, _MAX_ORDERS)])
+    return x0 in out || _residuals(p, x0) === nothing ? out : [[copy(x0)]; out]
+end
+
 """Information of the posterior in scaled parameters below which a direction counts as undetermined
 (its uncertainty would exceed 100 times the parameter's natural size)."""
 const _MIN_INFO = 1e-4
 
-"""Posterior covariance (physical units); infinite variance for undetermined parameters."""
-function _covariance(p::Problem, sol::Solution)
-    F = eigen(Symmetric(sol.J' * sol.J))
-    scale = [s.scale for s in p.slots]
+"""
+Laplace covariance (physical units) for the Jacobian `J` in scaled parameters: with infinite
+variance for undetermined parameters, and without those directions.
+"""
+function _laplace(J, scale)
+    F = eigen(Symmetric(J' * J))
     ok = F.values .>= _MIN_INFO
     V = F.vectors[:, ok]
-    C = V * Diagonal(1 ./ F.values[ok]) * V'
-    C = scale .* C .* scale'
+    C0 = scale .* (V * Diagonal(1 ./ F.values[ok]) * V') .* scale'
+    C0 = (C0 + C0') / 2
+    C = copy(C0)
     for k in findall(.!ok), j in eachindex(scale)
         abs(F.vectors[j, k]) > 1e-3 && (C[j, j] = Inf)
     end
-    return (C + C') / 2
+    return C, C0
+end
+
+"""
+Posterior covariance (physical units); infinite variance for undetermined parameters.
+
+The Laplace approximation fails for the SQUID asymmetry d near 0. The model
+depends on d^2, so its slope in d vanishes there and d looks independent of
+everything else, while in truth a larger d moves the parameters that make up for
+it (the flux-line coefficient M above all). For a d within 10 sigma of 0 the
+other parameters therefore follow d^2 along the valley, and the posterior of d
+is integrated numerically. The variances are about the estimate, not the mean.
+"""
+function _covariance(p::Problem, sol::Solution)
+    scale = [s.scale for s in p.slots]
+    C, _ = _laplace(sol.J, scale)
+    near = [j for j in eachindex(p.slots) if _squared(p.slots[j]) && sol.x[j] < 10 * sqrt(C[j, j])]
+    isempty(near) && return C
+    rest = setdiff(eachindex(p.slots), near)
+    n = length(p.records)
+    r = _residuals(p, sol.x)
+    out = zeros(size(C))
+    Jr = sol.J[:, rest] ./ scale[rest]'
+    out[rest, rest], C0 = isempty(rest) ? (zeros(0, 0), zeros(0, 0)) : _laplace(sol.J[:, rest], scale[rest])
+    for j in near
+        s, d = p.slots[j], sol.x[j]
+        shifted(u) = (x = copy(sol.x); x[j] = sqrt(u); _residuals(p, x))
+        h = 1e-4 * max(d^2, 0.1)
+        up, down = shifted(d^2 + h), d^2 > h ? shifted(d^2 - h) : nothing
+        slope = zeros(length(r))                            # of the record residuals, in d^2
+        if up !== nothing
+            slope[1:n] = down === nothing ? (up - r)[1:n] ./ h : (up - down)[1:n] ./ 2h
+        elseif down !== nothing
+            slope[1:n] = (r - down)[1:n] ./ h
+        end
+        follow = -C0 * (Jr' * slope)                        # d(others) / d(d^2) along the valley
+        along = slope + Jr * follow
+        b, c = 2dot(r, along), dot(along, along)
+        cost(y) = (du = y^2 - d^2; b * du + c * du^2 + (_hasprior(s) ? ((y - s.mean) / s.sigma)^2 : 0.0))
+        dd, du, uu = _moments(cost, s.lo, s.hi, d)
+        out[rest, rest] += uu * follow * follow'
+        out[rest, j] = out[j, rest] = du * follow
+        out[j, j] = isfinite(C[j, j]) ? dd : Inf
+    end
+    return out
+end
+
+"""
+The second moments of `y - x`, of `(y - x)(y^2 - x^2)` and of `y^2 - x^2`, for y in [lo, hi] with
+density `exp(-cost(y) / 2)`. The grid is refined around the part that counts.
+"""
+function _moments(cost, lo, hi, x)
+    a, b = lo, hi
+    y, w = Float64[], Float64[]
+    for _ in 1:10
+        y = sort!(unique!([collect(range(a, b; length = 801)); clamp(x, a, b)]))
+        c = cost.(y)
+        w = exp.(-(c .- minimum(c)) ./ 2)
+        in_ = findall(>(1e-10), w)
+        a1, b1 = y[max(in_[1] - 1, 1)], y[min(in_[end] + 1, length(y))]
+        b1 - a1 > 0.5 * (b - a) && break
+        a, b = a1, b1
+    end
+    step = [(y[min(i + 1, end)] - y[max(i - 1, 1)]) / 2 for i in eachindex(y)]
+    w .*= step
+    w ./= sum(w)
+    e, u = y .- x, y .^ 2 .- x^2
+    return sum(w .* e .^ 2), sum(w .* e .* u), sum(w .* u .^ 2)
 end
 
 struct Fit
@@ -388,12 +509,37 @@ struct Fit
     alternatives::Vector{Tuple{Vector{Float64},Float64}}   # other solutions within delta chi2 < 9
 end
 
-function _fit(p::Problem, starts)
-    sols = Solution[s for s in (_minimize(p, x) for x in starts) if s !== nothing]
-    if isempty(sols)
-        _predictions(p, starts[1])    # throws the AmbiguousLabel that stopped it
-        error("no starting point could be evaluated")
+"""
+Fit from every start. With more than `n` of them, in rounds of a few iterations
+after each of which the worse half is dropped: a start on the wrong side of a
+crossing creeps for hundreds of iterations and never gets there.
+"""
+function _solutions(p::Problem, starts, n; round = 12)
+    run(xs, maxiter) = begin
+        out = Vector{Union{Solution,Nothing}}(undef, length(xs))
+        Threads.@threads :dynamic for i in eachindex(xs)
+            out[i] = _minimize(p, xs[i]; maxiter)
+        end
+        Solution[s for s in out if s !== nothing]
     end
+    length(starts) <= n && return run(starts, 200)
+    done, alive = Solution[], starts
+    while !isempty(alive)
+        sols = run(alive, length(alive) == 1 ? 200 : round)
+        append!(done, filter(s -> s.converged, sols))
+        length(alive) == 1 && return append!(done, filter(s -> !s.converged, sols))
+        left = sort!(filter(s -> !s.converged, sols); by = s -> s.cost)
+        alive = [s.x for s in first(left, div(length(alive), 2))]
+    end
+    return done
+end
+
+function _fit(p::Problem, starts, n = length(starts))
+    # outside the threads: throws what is wrong with the question, or why there is no answer
+    r = _residuals(p, starts[1])
+    r === nothing && all(x -> _residuals(p, x) === nothing, starts) && _predictions(p, starts[1])
+    sols = _solutions(p, starts, n)
+    isempty(sols) && error("no starting point could be evaluated")
     conv = filter(s -> s.converged, sols)
     isempty(conv) && error("the calibration did not converge from any of $(length(starts)) starting points")
     sort!(conv; by = s -> s.cost)
@@ -496,7 +642,10 @@ Fit the `free` parameters to `records`. Nothing is written; see `commit!`.
 - `cooldown`: which cooldown's values go into the device, needed when the
   records span several and a `:cooldown` parameter is free;
 - `nstart`: how many starting points to try (default 8). f01 is periodic in
-  flux, so one start can end in a wrong minimum.
+  flux, so one start can end in a wrong minimum. With several elements it is the
+  number for each order of their frequencies (coupler above or below the qubit,
+  say; at most 4 orders), because a fit cannot cross from one to another. They
+  run on Julia's threads. `nstart = 1` starts from the given values only.
 
 `prior` may be a version instead of the design only if none of the records
 went into that version or its ancestors.
@@ -548,11 +697,13 @@ function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
 
     # one fit per Profile point (a single one without any), each started from the last
     nodes = grid(Profile)
-    fits, preds = Fit[], Vector{Float64}[]
+    fits, preds, tried = Fit[], Vector{Float64}[], 0
     for (i, node) in enumerate(nodes)
         p = problem(isempty(node) ? base : _fixed(base, node))
         x0 = i == 1 ? [s.x0 for s in slots] : fits[end].best.x
-        push!(fits, _fit(p, i == 1 ? _starts(p, x0, nstart) : [x0]))
+        starts = i == 1 ? _usable_starts(p, x0, nstart) : [x0]
+        i == 1 && (tried = length(starts))
+        push!(fits, _fit(p, starts, i == 1 ? nstart : 1))
         push!(preds, _predictions(p, fits[end].best.x))
     end
 
@@ -595,7 +746,7 @@ function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
         isempty(nodes[1]) ? [] : [(nuisance = Dict(_name(k) => v for (k, v) in node), values = f.best.x,
                                    chi2_data = c, weight = wi) for (node, f, c, wi) in zip(nodes, fits, chi2s, w)],
         [(values = a, dchi2 = dc) for (a, dc) in fits[1].alternatives],
-        nstart, fits[1].agreeing, spec, Dict(_name(k) => r for (k, r) in nuis),
+        tried, fits[1].agreeing, spec, Dict(_name(k) => r for (k, r) in nuis),
         String(base_id), String(prior_id), String(design_hash),
         vcat(_notes(base, spec, keys_, nuis, cooldowns), nf > 1 && 1 / sum(abs2, w) < 1.5 ?
             ["the records single out one Profile point; use a finer grid, or free the nuisance parameter"] : String[]))
@@ -689,16 +840,18 @@ function commit!(tw::Twin, cal::Calibration; notes::AbstractString = "", set_hea
 end
 
 """
-    commit!(tw, result_of_run_plan; notes = "", set_head = true) -> id
+    commit!(tw, result_of_run_plan; notes = "", set_head = true, allow_shifted = false) -> id
 
 Write a staged calibration as one version, with the records and the summary of every stage.
+Refuses a plan whose later stages spoiled an earlier one (`shifted_records`), unless `allow_shifted`.
 """
 function commit!(tw::Twin, stages::AbstractVector{<:Pair{<:AbstractString,Calibration}};
-                 notes::AbstractString = "", set_head::Bool = true)
+                 notes::AbstractString = "", set_head::Bool = true, allow_shifted::Bool = false)
     isempty(stages) && throw(ArgumentError("an empty plan"))
     cals = last.(stages)
     cals[1].design_hash == content_hash(device(tw; version = "design")) || throw(ArgumentError(
         "design.toml has changed since this calibration; calibrate again"))
+    allow_shifted || _refuse_shifted(stages)
     ests = reduce(vcat, [c.estimates for c in cals])
     return commit!(tw, _stamped(tw, cals[end].device, ests); method = "calibrate:wls:staged",
                    parent = cals[1].base, records = [r.record for c in cals for r in c.residuals],
@@ -738,11 +891,15 @@ const _STAGE_KEYS = ("name", "free", "records", "spec", "nuisance", "start", "co
 A staged calibration plan:
 
     [[stage]]
-    name     = "q1 alone"
-    free     = ["q1.Ec", "q1.Ej_max"]
-    spec     = { q1 = "Charge(15,6)" }
-    records  = { target = "q1", observable = ["f01", "alpha"] }   # filters; omit for all
+    name     = "q1 with its resonator"
+    free     = ["q1.Ec", "q1.Ej_max", "r1.f", "q1_r1.g"]
+    spec     = { q1 = "Charge(15,6)", r1 = "Fock(4)" }
+    records  = { elements = ["q1", "r1"], observable = ["f01", "f_r", "chi"] }   # filters; omit for all
     nuisance = { "q1.ng" = "Profile(5)" }
+
+`records` may filter by `observable`, by `cooldown`, and by either `target` (the
+record's target is exactly these names) or `elements` (it uses no other names:
+`["q1", "r1"]` takes the f01 of q1, the f_r of r1 and the chi of both).
 """
 function read_plan(path::AbstractString)
     raw = TOML.parsefile(path)
@@ -760,8 +917,10 @@ function _stage(s, where)
         haskey(s, k) || throw(ArgumentError("$where: missing `$k`"))
     end
     filt = get(s, "records", Dict())
-    bad = setdiff(keys(filt), ("observable", "target", "cooldown"))
+    bad = setdiff(keys(filt), ("observable", "target", "elements", "cooldown"))
     isempty(bad) || throw(ArgumentError("$where: unknown record filter(s) $(join(sort!(collect(bad)), ", "))"))
+    haskey(filt, "target") && haskey(filt, "elements") &&
+        throw(ArgumentError("$where: filter the records by `target` or by `elements`, not both"))
     return (name = String(get(s, "name", where)), free = String.(s["free"]), spec = parse_spec(s["spec"]),
             filter = filt, nuisance = Dict(k => _parse_rule(v) for (k, v) in get(s, "nuisance", Dict())),
             start = get(s, "start", Dict()), cooldown = get(s, "cooldown", nothing), nstart = get(s, "nstart", 8))
@@ -776,7 +935,8 @@ end
 _matches(r::Record, filt) =
     (!haskey(filt, "observable") || String(r.observable) in vcat(filt["observable"])) &&
     (!haskey(filt, "cooldown") || r.cooldown in vcat(filt["cooldown"])) &&
-    (!haskey(filt, "target") || Set(String.(r.target)) == Set(vcat(filt["target"])))
+    (!haskey(filt, "target") || Set(String.(r.target)) == Set(vcat(filt["target"]))) &&
+    (!haskey(filt, "elements") || issubset(String.(r.target), vcat(filt["elements"])))
 
 """
     run_plan(tw, plan; records = records(tw), base = :head) -> Vector of `name => Calibration`
@@ -786,6 +946,10 @@ starts from the device of the one before. A parameter freed for the first time
 has its design prior; one freed again has the earlier stage's estimate as its
 prior, and the two stages may then not share records. Nothing is written:
 `commit!(tw, result)` writes the whole plan as one version.
+
+A later stage can spoil an earlier one: q1 fitted alone, then its coupling to r1,
+which moves the f01 of q1. `shifted_records(result)` lists the records this
+happened to, and `commit!` refuses them. Fit such parameters in one stage.
 """
 run_plan(tw::Twin, path::AbstractString; kwargs...) = run_plan(tw, read_plan(path); kwargs...)
 
@@ -815,6 +979,73 @@ function run_plan(tw::Twin, stages::AbstractVector; records::AbstractVector{Reco
         push!(out, st.name => cal)
     end
     return out
+end
+
+"""
+    shifted_records(result_of_run_plan; tolerance = 3.0) -> Vector
+
+The records that the finished plan no longer describes as the stage that used
+them did. Each is predicted with the final parameters, in the model of its own
+stage and of every later stage that models the same elements or more, and is
+listed when its pull has moved by more than `tolerance` sigma: `(record, stage,
+pull, model, final)`, where `pull` is the one after its own stage and `model`
+names the stage whose model gives the pull `final` (NaN when that model has no
+answer there).
+"""
+function shifted_records(stages::AbstractVector{<:Pair{<:AbstractString,Calibration}}; tolerance::Real = 3.0)
+    out = @NamedTuple{record::Record, stage::String, pull::Float64, model::String, final::Float64}[]
+    "The device after stage k, with the parameters of the record's own cooldown."
+    after(k, r) = (d = stages[k].second.device; with_params(d, Dict{Any,Param}(
+        e.key => (q = _getparam(d, e.key); Param(Fixed(e.value), q.kind; scope = q.scope))
+        for (_, c) in stages[1:k] for e in c.estimates if e.cooldown == r.cooldown)))
+    for (i, (name, cal)) in enumerate(stages), (r, _, _) in cal.residuals
+        # not the pull of the report: with a Profile that one is an average over the fits
+        first_ = _pull(after(i, r), r, cal)
+        final = after(length(stages), r)
+        worst = nothing
+        for (later, c) in stages[i:end]
+            # a model without some of the stage's elements answers another question
+            issubset(modelled(cal.spec), modelled(c.spec)) || continue
+            pull = _pull(final, r, c)
+            moved = isnan(pull) ? Inf : abs(pull - first_)
+            moved > tolerance && (worst === nothing || moved > worst[1]) && (worst = (moved, String(later), pull))
+        end
+        worst === nothing || push!(out, (record = r, stage = String(name), pull = first_,
+                                         model = worst[2], final = worst[3]))
+    end
+    return out
+end
+
+"""(predicted - measured) / sigma of a record for device `dev` in the model of a stage; NaN without an answer."""
+function _pull(dev, r::Record, cal::Calibration)
+    nodes = _final_nodes(cal, dev)
+    try
+        q = sum(predict(_fixed(dev, n), r.observable, r.target, r.at, cal.spec) for n in nodes) / length(nodes)
+        return (q - r.value) / r.sigma
+    catch err
+        err isa Union{AmbiguousLabel,NotATransmon} || rethrow()
+        return NaN
+    end
+end
+
+"""The nuisance values a stage's model is evaluated at: its best `Profile` point, all its `Marginalize` ones."""
+function _final_nodes(cal::Calibration, dev)
+    best = isempty(cal.profile) ? Dict{String,Float64}() : cal.profile[argmax([p.weight for p in cal.profile])].nuisance
+    axes = [(_key(k), haskey(best, k) ? [best[k]] : _nodes(rule, _getparam(dev, _key(k)).belief))
+            for (k, rule) in sort!(collect(cal.nuisance); by = first)]
+    return _grid(axes)
+end
+
+function _refuse_shifted(stages)
+    bad = shifted_records(stages)
+    isempty(bad) && return nothing
+    worst = first(sort(bad; by = b -> isnan(b.final) ? -Inf : -abs(b.final - b.pull)), 3)
+    say(b) = "$(b.record.observable) $(join(b.record.target, ",")) of stage \"$(b.stage)\" (" *
+        (isnan(b.final) ? "no answer" : "$(_g2(b.pull)) sigma there, now $(_g2(b.final))") *
+        " in the model of \"$(b.model)\")"
+    throw(ArgumentError("the finished plan no longer describes $(length(bad)) record(s) that its stages were " *
+        "fitted to: $(join(say.(worst), "; ")). Fit these parameters in one stage " *
+        "(records = { elements = [...] }), or pass allow_shifted = true"))
 end
 
 # ---------------------------------------------------------------------------
@@ -869,6 +1100,8 @@ function Base.show(io::IO, ::MIME"text/plain", cal::Calibration)
         println(io, "\n  note: ", n)
     end
     print(io, "\n  ", cal.agreeing, " of ", cal.nstart, " starting points reached this solution")
+    cal.agreeing == 1 && cal.nstart > 1 &&
+        print(io, ": a better one may have been missed, try a larger nstart")
 end
 
 """
