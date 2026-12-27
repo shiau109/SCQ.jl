@@ -111,16 +111,20 @@ amp_grid(top, step) = collect(range(0.0; step, length = top <= 0 ? 1 : ceil(Int,
 # Hashes: what each file depends on
 # ---------------------------------------------------------------------------
 
+# The rule that names the modes (SCQ.Floquet.track), part of both hashes: a file from before the rule
+# may give one mode to two states and must not be reused. Change it whenever that rule changes.
+const LABEL_RULE = "one mode per state, largest overlap first; Schur modes"
+
 qubit_at(k, ng) = assemble(k.c.device, at_point(k.c.op, k.q; ng), k.spec)
 
 """A Floquet file depends on the transmon, its model, the drive frequency and the amplitudes; nothing else."""
 function floquet_hash(k, ngs, amps)
     pars = local_model(k.c.device, k.q, resolve(k.c.device, at_point(k.c.op, k.q; ng = 0.0)), k.spec.reps[k.q]).params
-    return params_hash(pars[:Ec], pars[:Ej], k.spec, k.f_d, k.refs, ngs, amps)
+    return params_hash(pars[:Ec], pars[:Ej], k.spec, k.f_d, k.refs, LABEL_RULE, ngs, amps)
 end
 
 """A result file depends on everything."""
-result_hash(k) = params_hash(k.c.device, k.c.version, k.spec, k.f_d, k.g, k.f_r, k.chi, k.kappa, k.refs, k.amp_step, k.times,
+result_hash(k) = params_hash(k.c.device, k.c.version, k.spec, k.f_d, k.g, k.f_r, k.chi, k.kappa, k.refs, LABEL_RULE, k.amp_step, k.times,
     k.pulse === nothing ? nothing : [string(getfield(k.pulse, n)) for n in fieldnames(Pulse)], k.photons,
     [collect(values(p)) for p in k.points], RELTOL, ABSTOL)
 
