@@ -239,9 +239,47 @@ using LinearAlgebra
         @test length(version_info(tw, id)["records"]) == 2       # both stages are on file
         @test param(device(tw), :q3, :Ej).source == param(device(tw), :q2_q3, :g).source == "calib:$id"
 
+        # q3 fitted alone, then a coupling that moves it: the finished plan no longer fits q3
+        import_records!(tw, "c", Dict("cooldown" => "CD1"), [rec(:T1, :q3, 2.0e4, 1e3),
+                                                             measure(t, :f01, :q3, OpPoint(), both, 2e-6)])
+        alone = ModelSpec(q3 = Charge(12, 4))
+        stage(name, free, spec, filter; start = Dict()) = (; name, free, spec, filter, nuisance = Dict(), start, cooldown = nothing, nstart = 8)
+        g = stage("coupling", ["q2_q3.g"], both, Dict("observable" => "zz"))
+        out = run_plan(tw, [stage("q3 alone", ["q3.Ej"], alone, Dict("observable" => "f01")), g]; base = "design")
+        bad = only(shifted_records(out))
+        final = device(tw; version = "design")
+        final = with_params(final, Dict((:q3, :Ej) => param(out[2].second.device, :q3, :Ej), (:q2_q3, :g) => param(out[2].second.device, :q2_q3, :g)))
+        @test (bad.stage, bad.model, bad.record.observable) == ("q3 alone", "coupling", :f01)
+        @test bad.final ≈ (predict(final, :f01, :q3, OpPoint(), both) - bad.record.value) / 2e-6 rtol = 1e-6
+        @test occursin("no longer describes 1 record", errmsg(() -> commit!(tw, out)))
+        # in one stage, chosen by element, it does; a smaller model later (T1) is another question
+        joint = stage("joint", ["q3.Ej", "q2_q3.g"], both, Dict("elements" => ["q2", "q3"], "observable" => ["f01", "zz"]))
+        out = run_plan(tw, [joint, stage("T1", ["q3.T1"], alone, Dict("observable" => "T1"); start = Dict("q3.T1" => 1e4))]; base = "design")
+        @test length(out[1].second.residuals) == 3 && isempty(shifted_records(out))
+        @test commit!(tw, out) == "v0002"
+        # a Profile averages its fits; that alone is no shift
+        import_records!(tw, "d", Dict("cooldown" => "CD1"), [measure(truth(d, ((:q1, :ng), 0.1, :none)), :f01, :q1,
+            OpPoint(; q1_z = v), ModelSpec(q1 = Charge(12, 4)), 1e-6) for v in (-0.1, 0.0, 0.2)])
+        prof = merge(stage("q1", ["q1.Ej_max"], ModelSpec(q1 = Charge(12, 4)), Dict("target" => "q1")),
+                     (nuisance = Dict("q1.ng" => Profile(3)),))
+        @test isempty(shifted_records(run_plan(tw, [prof]; base = "design")))
+        write(plan, """
+            [[stage]]
+            free = ["q3.Ej"]
+            spec = { q3 = "Charge(12,4)" }
+            records = { target = "q3", elements = ["q3"] }
+            """)
+        @test occursin("not both", errmsg(() -> read_plan(plan)))
+        write(plan, """
+            [[stage]]
+            free = ["q3.Ej"]
+            spec = { q3 = "Charge(12,4)" }
+            records = { observable = "f01", target = "q3" }
+            """)
+
         st = read_plan(plan)
         @test occursin("count them twice", errmsg(() -> run_plan(tw, [st[1], st[1]])))
-        @test occursin("no record matches", errmsg(() -> run_plan(tw, [merge(st[1], (filter = Dict("observable" => "T1"),))])))
+        @test occursin("no record matches", errmsg(() -> run_plan(tw, [merge(st[1], (filter = Dict("observable" => "alpha"),))])))
     end
 
     @testset "what calibrate refuses" begin
@@ -277,6 +315,69 @@ using LinearAlgebra
         @test estimate(cal, "q1.flux_offset").value ≈ 0.011 atol = 1e-4
         @test estimate(cal, "q1_z.M.q1").value ≈ 0.8 atol = 2e-3
         @test estimate(cal, "q1.d").value < 0.05
+    end
+
+    # Found on 2X2Q (2026-12-28): with d at 0 the sigma of M left out that a larger d
+    # comes with a larger M, and was 40 times too small.
+    @testset "the uncertainty next to d = 0" begin
+        raw = TOML.parsefile(joinpath(FIXTURES, "twin_demo", "design.toml"))
+        raw["elements"]["q1"]["d"] = Dict("value" => 0.0, "sigma" => 0.3)
+        raw["elements"]["q1"]["ng"] = 0.25
+        prior = parse_device(raw)
+        spec = ModelSpec(q1 = Charge(15, 3))
+        truth = with_params(prior, Dict((:q1, :Ej_max) => Param(Fixed(17.2), :freq)))
+        recs = [Record(:f01, [:q1], OpPoint(; q1_z = v), predict(truth, :f01, :q1, OpPoint(; q1_z = v), spec),
+                       5e-4, "CD1", Dict{String,Any}()) for v in -0.14:0.035:0.14]
+        others = ["q1.Ej_max", "q1.flux_offset", "q1_z.M.q1"]
+        cal = calibrate(prior, prior, recs; free = [others; "q1.d"], spec)
+        # independent: refit the others at fixed d, and weight by the likelihood
+        ds = 0.0:0.05:0.9
+        refit = [(b = with_params(prior, Dict((:q1, :d) => Param(Fixed(d), :none)));
+                  calibrate(b, b, recs; free = others, spec, nstart = 1)) for d in ds]
+        cost = [c.chi2_data + c.chi2_prior + (d / 0.3)^2 for (c, d) in zip(refit, ds)]
+        w = exp.(-(cost .- minimum(cost)) ./ 2)
+        w ./= sum(w)
+        spread_(n) = (e = estimate(cal, n).value; sqrt(sum(w .* [(estimate(c, n).value - e)^2 + estimate(c, n).sigma^2 for c in refit])))
+        @test estimate(cal, "q1.d").value < 1e-2
+        @test estimate(cal, "q1_z.M.q1").sigma ≈ spread_("q1_z.M.q1") rtol = 0.3
+        @test estimate(cal, "q1_z.M.q1").sigma > 10 * estimate(refit[1], "q1_z.M.q1").sigma
+        @test isposdef(Symmetric(cal.covariance))
+        # far from 0 it is the Laplace approximation, unchanged
+        J = Inference._laplace([2.0 0.0; 0.0 4.0], [1.0, 1.0])[1]
+        @test J ≈ [0.25 0; 0 0.0625]
+        narrow = Inference._moments(y -> ((y - 0.5) / 1e-4)^2, 0.0, 1.0, 0.5)
+        @test collect(narrow) ≈ [1e-8, 1e-8, 1e-8] rtol = 1e-3       # d(y^2) = 2 * 0.5 dy
+    end
+
+    # Found on 2X2Q: the priors put the coupler above the qubit and the data had it below.
+    # The crossing in between has no dressed names, so no start above ever got there.
+    @testset "starts on both sides of a crossing; no answer is not a crash" begin
+        raw = TOML.parsefile(joinpath(FIXTURES, "twin_demo", "design.toml"))
+        raw["elements"]["q1"]["ng"] = 0.0
+        merge!(raw["elements"]["c1"], Dict("Ej_max" => Dict("value" => 35.0, "sigma" => 8.0), "ng" => 0.0,
+                                           "flux_offset" => Dict("value" => 0.0, "sigma" => 0.25)))
+        raw["couplings"]["q1_c1"]["g"] = Dict("value" => 0.04, "sigma" => 0.02)
+        prior = parse_device(raw)
+        spec = ModelSpec(q1 = Charge(12, 3), c1 = Charge(12, 3))
+        truth = with_params(prior, Dict((:c1, :Ej_max) => Param(Fixed(20.0), :freq), (:q1_c1, :g) => Param(Fixed(0.05), :freq),
+            (:c1, :flux_offset) => Param(Fixed(0.3), :flux; scope = :cooldown)))
+        bias(v) = OpPoint(; q1_z = 0.0, c1_z = v)
+        @test predict(truth, :f01, :c1, bias(0.0), ModelSpec(c1 = Charge(12, 3))) < 4.6 <
+              predict(truth, :f01, :q1, bias(0.0), ModelSpec(q1 = Charge(12, 3))) < 5.4 <
+              predict(prior, :f01, :c1, bias(0.0), ModelSpec(c1 = Charge(12, 3)))
+        recs = [Record(:f01, [:q1], bias(v), predict(truth, :f01, :q1, bias(v), spec), 3e-6, "CD1", Dict{String,Any}())
+                for v in -0.04:0.01:0.06]
+        free = ["c1.Ej_max", "c1.flux_offset", "q1_c1.g"]
+        cal = calibrate(prior, prior, recs; free, spec)
+        @test cal.chi2_data < 1 && cal.agreeing >= 2
+        @test abs(estimate(cal, "c1.flux_offset").value) ≈ 0.3 atol = 0.05
+        # one start, exactly at half a flux quantum of the symmetric coupler: Ej = 0 there
+        half = with_params(prior, Dict((:c1, :flux_offset) => Param(Fixed(0.5), :flux; scope = :cooldown)))
+        @test_throws NotATransmon predict(half, :f01, :q1, bias(0.0), spec)
+        @test occursin("vanishes", errmsg(() -> predict(half, :f01, :q1, bias(0.0), spec)))
+        cal = calibrate(prior, prior, recs; free, spec, start = Dict("c1.flux_offset" => 0.5))
+        @test cal.chi2_data < 1
+        @test_throws NotATransmon calibrate(prior, prior, recs; free, spec, start = Dict("c1.flux_offset" => 0.5), nstart = 1)
     end
 end
 

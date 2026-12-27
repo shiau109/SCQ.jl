@@ -27,7 +27,8 @@ using ..Devices
 using ..Controls
 
 export Representation, Charge, Duffing, TwoLevel, Fock, ModelSpec, spec_string, parse_spec,
-       modelled, LocalModel, local_model, q01, System, assemble, bare_index, embed
+       modelled, LocalModel, local_model, q01, NotATransmon, System, assemble, bare_index,
+       embed
 
 # ---------------------------------------------------------------------------
 # Representations and ModelSpec
@@ -225,6 +226,21 @@ function local_model(d::Device, e::Symbol, pp::PhysicalPoint, rep::Representatio
     return _local(d, e, pp, rep)
 end
 
+"""
+    NotATransmon
+
+Thrown where the 0-1 charge matrix element of a transmon is zero: Ej = 0, a
+symmetric SQUID at exactly half a flux quantum.
+"""
+struct NotATransmon <: Exception
+    element::Symbol
+    Ej::Float64
+    ng::Float64
+end
+
+Base.showerror(io::IO, e::NotATransmon) = print(io, "element $(e.element): the 0-1 charge matrix element ",
+    "vanishes (Ej = $(e.Ej), ng = $(e.ng)); the transmon model does not apply here")
+
 function _local(d::Device, e::Symbol, pp::PhysicalPoint, rep::Union{Charge,Duffing})
     Ec = nominal(d, e, :Ec)
     Ej = _ej(d, e, pp)
@@ -248,9 +264,7 @@ for j in 1:k-1
 end
 Q = s .* Q .* s'
 amp = [abs(Q[j, j + 1]) for j in 1:k-1]
-        amp[1] > 0 || throw(ArgumentError(
-            "element $e: the 0-1 charge matrix element vanishes (Ej = $Ej, ng = $ngv); " *
-            "the transmon model does not apply here"))
+        amp[1] > 0 || throw(NotATransmon(e, Ej, ngv))
         lower = zeros(ComplexF64, k, k)
         for j in 1:k-1
             lower[j, j + 1] = amp[j] / amp[1]
