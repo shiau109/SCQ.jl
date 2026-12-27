@@ -177,16 +177,24 @@ using HDF5, JSON
         @test [r.at.settings[:c1_z] for r in rs] == [-0.02, 0.0] && all(r -> r.at.settings[:q1_z] == 0.1, rs)
         @test occursin("no flux line called zz",
                        reason(arch("qubit_spectroscopy_flux"; stated = 0.01, params = Dict("flux_component" => "zz"))))
-        # several targets sweep their own lines at the same time, over the same values
-        two = Dict("targets" => ["Q1", "Q2"])              # Q2 drives c1_z here
+        # several targets sweep their own lines over the same values; on QM at the same time
+        two = Dict("targets" => ["Q1", "Q2"], "backend" => "qm")              # Q2 drives c1_z here
         tw2 = import_twin(replace(NAMES, "[\"zc\"]" => "[\"zc\", \"Q2\"]"))
-        multi(experiment, stated; t = tw2) = filter_records(read_run(t, fake_run(experiment, "qubit_flux_arch",
+        run2(experiment, stated, record) = fake_run(experiment, "qubit_flux_arch",
             Dict("arch_success" => true, "redchi" => 4e-8, "sweet_spot_flux" => 0.01);
-            fit = Dict("flux_offset" => stated), record = two,
-            plotdata = Dict("sel_flux" => [-0.02, 0.0], "sel_freq_hz" => [4.8e9, 4.9e9], "sel_used" => Int8[1, 1]))))
+            fit = Dict("flux_offset" => stated), record,
+            plotdata = Dict("sel_flux" => [-0.02, 0.0], "sel_freq_hz" => [4.8e9, 4.9e9], "sel_used" => Int8[1, 1]))
+        multi(experiment, stated; t = tw2, record = two) = filter_records(read_run(t, run2(experiment, stated, record)))
         both(rs) = [(r.at.settings[:q1_z], r.at.settings[:c1_z]) for r in rs]
         @test both(multi("qubit_spectroscopy_flux", 0.01)) == [(-0.02, -0.02), (0.0, 0.0)]
         @test all(isapprox.(collect.(both(multi("qubit_spectroscopy_flux_pulse", 0.11))), [[0.08, -0.07], [0.1, -0.05]]))
+        # on Qblox one after another: the other line stands at its idle bias meanwhile
+        turn = merge(two, Dict("backend" => "qblox"))
+        @test both(multi("qubit_spectroscopy_flux", 0.01; record = turn)) == [(-0.02, -0.05), (0.0, -0.05)]
+        # another backend is not guessed, nor is a run that does not say
+        for r in (merge(two, Dict("backend" => "other")), Dict("targets" => ["Q1", "Q2"]))
+            @test occursin("at the same time is not known", reason(read_run(tw2, run2("qubit_spectroscopy_flux", 0.01, r))))
+        end
         # a target outside the twin changes nothing in it
         @test both(multi("qubit_spectroscopy_flux", 0.01; t = tw)) == [(-0.02, -0.05), (0.0, -0.05)]
         # a named line is the only one swept
@@ -198,6 +206,47 @@ using HDF5, JSON
                 "center_full_freq" => [7.1e9, 7.101e9], "good" => Int8[1, 1]))
         @test occursin("assign one", reason(read_run(tw, res)))
         @test [r.value for r in filter_records(read_run(tw, res; sigma = Dict("f_r" => 1e-4)))] ≈ [7.1, 7.101]
+    end
+
+    @testset "ZZ against the coupler" begin
+        names = replace(NAMES, "[\"zc\"]" => "[\"zc\", \"Q1_Q2\"]", "Q1 = \"q1\"" => "Q1 = \"q1\"\nQ2 = \"q2\"")
+        t = collect(0:100) .* 80e-9                         # Nyquist limit 6.25 MHz, resolution 0.125 MHz
+        zz(f0, f1; x = [-0.05, 0.0, 0.03], tw = import_twin(names)) = read_run(tw, fake_run("pair_zz_ramsey_coupler", "zz_ramsey",
+            Dict("flux" => x, "f0" => f0, "f1" => f1, "zz" => [b === nothing ? nothing : b - a for (a, b) in zip(f0, f1)],
+                 "zz_stderr" => fill(2e3, length(x)), "resolution_hz" => 1.25e5);
+            target = "Q1_Q2", plotdata = Dict("time" => t)))
+        good = ([5.0e6, 3.5e6, 1.0e6], [4.99e6, 3.49e6, 1.004e6])
+        imp = zz(good...)
+        rs = filter_records(imp)
+        @test isempty(imp.skipped) && all(r -> r.observable == :zz && r.target == [:q1, :q2], rs)
+        @test [r.value for r in rs] ≈ [-1e-5, -1e-5, 4e-6] && all(r -> r.sigma ≈ 2e-6, rs)
+        @test [r.at.settings[:c1_z] for r in rs] ≈ [-0.1, -0.05, -0.02]     # a pulse on the idle bias, -0.05 V
+        @test all(r -> r.at.settings[:q1_z] == 0.1, rs)
+        # next to a limit, or without a fit: left out, and listed
+        imp = zz([6.2e6, 3.5e6, 1.0e5], [6.19e6, 3.49e6, 2.0e5])
+        @test only(filter_records(imp)).value ≈ -1e-5
+        @test occursin("2 of 3 points left out", reason(imp))
+        @test length(filter_records(zz([5.0e6, 3.5e6, 1.0e6], [4.99e6, nothing, 1.004e6]))) == 2
+        @test occursin("may have folded", reason(zz(fill(6.2e6, 3), fill(6.2e6, 3))))
+        # names: the pair must be two known elements, and must name the line of its coupler
+        @test occursin("not two names", reason(zz(good...; tw = import_twin())))
+        @test occursin("looked up by the target's name", reason(zz(good...; tw = import_twin(replace(names, ", \"Q1_Q2\"" => "")))))
+
+        # Folding seen only against the neighbours: the q1_q2 scan of 2X2Q, whose last fringe
+        # passed the limit of 6.58 MHz and came back at 6.35, with the sign of its ZZ turned.
+        x = collect(0.0:-0.01:-0.05)
+        true0 = [3.502, 4.002, 4.563, 5.214, 5.960, 6.806] .* 1e6
+        true1 = true0 .- [0.0, 2.1, 11.4, 17.1, 30.7, 52.8] .* 1e3
+        fold(f, limit) = f > limit ? 2limit - f : abs(f)
+        seen0, seen1 = fold.(true0, 6.579e6), fold.(true1, 6.579e6)
+        @test seen0[end] ≈ 6.352e6 && seen1[end] > seen0[end]
+        @test Importers._unfolded(x, seen0, 1.3e5, 6.579e6) == [true, true, true, true, true, false]
+        @test Importers._unfolded(reverse(x), reverse(seen0), 1.3e5, 6.579e6) == [false, true, true, true, true, true]
+        # through zero, and everything behind it
+        down = abs.([3.0, 2.2, 1.3, 0.3, -0.8, -2.0]) .* 1e6
+        @test Importers._unfolded(x, down, 1.0e5, 6.579e6) == [true, true, true, true, false, false]
+        # a smooth sweep that stays inside is kept whole
+        @test all(Importers._unfolded(x[1:5], true0[1:5], 1.3e5, 6.579e6))
     end
 
     @testset "end to end: run folder -> records -> calibration" begin
