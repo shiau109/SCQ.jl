@@ -669,10 +669,18 @@ has one).
   pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
   sweet spot, the import checks the axis against it and refuses on a
   contradiction.
+- **A record's voltage is the voltage at the output.** A flux pulse of the Qblox
+  drivers left the module 1/sqrt(2) smaller than asked until 2026-12-28 13:10
+  (+08:00): their flux sequencers are modulated, the standing bias is not. The
+  import converts the pulses of such runs and writes `pulse_scale` into the record
+  file. A driver version after 7.4.0 (scqo-qblox) or 0.1.0 (scqo-q1asm) is
+  corrected. Those two versions were run both ways, so after that moment the caller
+  has to say which, with `pulse_volts`; nothing is assumed. A flux sweep of
+  scqo-qblox from before it held a standing bias (2026-12-26) is refused.
 - **Several targets that each sweep their own line** sweep them over the same
   values: at the same time on QM (user, 2026-12-12; the programs align all
-  targets), one after another on Qblox, where the other lines stand at idle
-  meanwhile. `SWEEPS_TOGETHER` says which, by the run's `backend`; every line
+  targets), one after another on Qblox (both drivers), where the other lines stand
+  at idle meanwhile. `SWEEPS_TOGETHER` says which, by the run's `backend`; every line
   that moved enters the operating point. A backend that is not listed is refused.
 - **A fringe that may have folded is left out.** A Ramsey frequency is a
   magnitude and is sampled: past 0 or the Nyquist limit it comes back as its
@@ -794,16 +802,17 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
   study `cz_gate`, `locals`, `anchor` and `sample_devices` (sec. 8);
 - a prediction is a parameter for the next run, never a value for SCQO's stores:
   those take measured values only;
-- the 1.4 between a volt of standing bias and a volt of pulse on 2X2Q is most
-  likely sqrt(2), from the instrument. qblox-scheduler leaves the modulation of a
+- the 1.4 between a volt of standing bias and a volt of pulse on 2X2Q was
+  sqrt(2), from the instrument. qblox-scheduler leaves the modulation of a
   flux sequencer on, and Qblox documents a factor 1/sqrt(2) on the output in that
   mode ("Baseband sequencer modes"); the standing bias comes from the module's
-  offset DAC, without it. Test with nothing to adjust: q3 fitted to its arch with
-  the pulses divided by sqrt(2), then predicted at five standing biases it had
-  not seen: off by 5.4 MHz at most, inside the uncertainty of that fit, against 17 to
-  42 MHz without the factor. Not yet seen on an oscilloscope or by switching the
-  modulation off. Until the driver or the importer takes it into account, M of a
-  Qblox chip is Phi0 per volt of PULSE AS ASKED, and only that.
+  offset DAC, without it. Measured with the bias moved by 8 mV and the apex found
+  with a pulse: 1.42 with the modulation on, 1.004 with it off. Both drivers are
+  corrected (1.007), and the import converts the older runs (sec. 9.4), so M is one
+  number for bias and pulse. On 2X2Q the f01 of q3 at five standing biases is then
+  predicted within 4.1 MHz from an arch taken with pulses, inside the uncertainty
+  of that arch; before, it was 17 to 42 MHz off. Records imported before this hold
+  the volts as asked: a twin of a Qblox chip has to be imported again.
 
 2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
 `fix/twin-calibration`):
@@ -813,9 +822,8 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
 - starting points cover the orders of the elements' frequencies (sec. 8);
 - next to d = 0 the covariance is integrated, not linearized (sec. 8);
 - whether several targets sweep together depends on the backend (sec. 9.4);
-- open: on 2X2Q a volt of standing bias moves the flux 1.42 to 1.46 times as
-  much as a volt of pulse (cause: see above). `M` is one number per line, so a
-  twin fitted to pulses is wrong at another idle bias of that chip.
+- on 2X2Q a volt of standing bias moved the flux 1.42 to 1.46 times as much as a
+  volt of pulse (the instrument, see above).
 
 2026-12-13 (step 5):
 

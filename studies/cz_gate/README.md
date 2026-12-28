@@ -44,18 +44,17 @@ member's own phase, which a virtual Z takes back), `gate_kept_*` (a single excit
 
 - decoherence, and every element that is not in `[model]`;
 - the delay between the two lines and their distortion: the pulses arrive as asked;
-- a different flux per volt for a standing bias and for a pulse. On Qblox the two differ by sqrt(2)
-  (`docs/design/digital_twin.md`, sec. 13). Anchoring an element `by = "flux_offset"` puts its standing flux
-  right, and then the pulse coefficient alone is used.
+- anything that makes a volt of pulse differ from a volt of standing bias. Amplitudes are volts at the
+  output, as the runs are imported (`docs/design/digital_twin.md`, sec. 9.4).
 
 ## Checked against
 
 2X2Q, 2026-12-28. The gates had been tuned on the chip; the twin had not seen them.
 
-| pair | study, with edges (V) | tuned on the chip (V) |
-|---|---|---|
-| q2-q3 | 0.1411, -0.1773 | 0.1428, -0.1668 |
-| q1-q2 | 0.1119, -0.1033 | 0.1139, -0.1053 |
+| pair | study, with edges (V) | uncertainty (mV) | tuned on the chip (V) |
+|---|---|---|---|
+| q2-q3 | 0.0997, -0.1259 | 1.7, 5.6 | 0.1010, -0.1180 |
+| q1-q2 | 0.0792, -0.0718 | 1.9, 8.5 | 0.0806, -0.0745 |
 
 On q3-q4 the measured map did not fit the model of the pair, and no gate was found: the study says where a
 gate should be, not that there is one.
