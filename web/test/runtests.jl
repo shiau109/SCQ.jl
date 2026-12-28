@@ -243,7 +243,7 @@ function with_scqo(f, answers)
     port, probe = HTTP.Sockets.listenany(HTTP.Sockets.localhost, 26000 + getpid() % 3000)
     close(probe)
     http = HTTP.serve!(HTTP.Sockets.localhost, Int(port); verbose = -1) do req
-        haskey(answers, req.target) ? HTTP.Response(200, JSON.json(answers[req.target])) : HTTP.Response(404, JSON.json(Dict("detail" => "no such setup")))
+        haskey(answers, req.target) ? HTTP.Response(200, JSON.json(answers[req.target])) : HTTP.Response(404, JSON.json(Dict("detail" => startswith(req.target, "/device/old") ? "Not Found" : "no such setup")))
     end
     try
         f("http://127.0.0.1:$port/")
@@ -273,6 +273,7 @@ end
         x = ask("/api/setups?sample=chip")[2]
         @test [(s["cooldown"], s["source"]) for s in x["setups"]] == [("cd2", "lab"), ("cd1", "lab")]           # the active cooldown first
         @test occursin("gone", only(x["errors"]))
+        @test any(contains("older than this page needs"), ask("/api/setups?sample=old")[2]["errors"])       # what a viewer before 7.6.0 answers
         base = merge(request("cz_gate"), Dict("device" => Dict("kind" => "twin", "path" => tw.root, "version" => "design"), "names" => Dict("twin" => tw.root)))
         from(c) = Dict("source" => "lab", "cooldown" => c, "setup" => "main")
         code, m = ask("/api/measured", merge(base, Dict("from" => from("cd2"))))
