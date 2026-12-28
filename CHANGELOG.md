@@ -2,7 +2,7 @@
 
 Versions follow `Project.toml`. While the major number is 0, a new minor number may change how things are used.
 
-## 0.3.0 (not released yet)
+## 0.3.0 (2026-12-28)
 
 **A web page** (`web/README.md`), a package of its own beside SCQ.jl:
 
