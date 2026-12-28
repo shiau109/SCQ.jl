@@ -32,3 +32,5 @@ Thumbs.db
 
 # Claude Code: personal/local settings stay local
 .claude/settings.local.json
+# The web page: settings of one machine
+web/config.toml

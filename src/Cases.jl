@@ -32,7 +32,8 @@ using ..Controls
 using ..Models
 using ..Store
 
-export Case, open_case, case_provenance, axis, output_dir, results_path, section, table_array, check_keys, at_point
+export Case, open_case, case_provenance, axis, output_dir, results_path, section, table_array, check_keys,
+       at_point, task_element
 
 """An opened case: where it is, the parsed task, the twin it uses and the query it defines."""
 struct Case
@@ -48,8 +49,9 @@ end
 """Throw unless `t` has all of `required` and nothing outside `required` and `optional`."""
 function check_keys(t::AbstractDict, where::AbstractString; required = (), optional = ())
     lost = [k for k in required if !haskey(t, k)]
-    isempty(lost) || throw(ArgumentError("$where: missing $(join(lost, ", "))"))
     bad = sort!([k for k in keys(t) if !(k in required) && !(k in optional)])
+    isempty(lost) || throw(ArgumentError("$where: missing $(join(lost, ", "))" *
+                                         (isempty(bad) ? "" : "; unknown key(s) $(join(bad, ", "))")))
     isempty(bad) || throw(ArgumentError("$where: unknown key(s) $(join(bad, ", ")); known: " *
                                         join(sort!(String[required..., optional...]), ", ")))
     return t
@@ -69,8 +71,19 @@ function open_case(dir::AbstractString; sections = ())
     t = check_keys(task["twin"], "task.toml [twin]"; required = ("path",), optional = ("version",))
     tw = open_twin(isabspath(t["path"]) ? t["path"] : joinpath(root, t["path"]))
     version = String(get(t, "version", head(tw)))
-    return Case(root, task, tw, version, device(tw; version), parse_spec(task["model"]),
-                OpPoint(get(task, "at", Dict{String,Any}())))
+    dev, spec = device(tw; version), parse_spec(task["model"])
+    for e in sort!(collect(keys(spec.reps)))
+        haskey(dev.elements, e) || throw(ArgumentError(
+            "task.toml [model]: the device has no element $e; it has $(join(element_names(dev), ", "))"))
+    end
+    return Case(root, task, tw, version, dev, spec, OpPoint(get(task, "at", Dict{String,Any}())))
+end
+
+"""`task_element(case, name, where)`: the element `name` as a Symbol, which must be in `[model]`."""
+function task_element(c::Case, name, where::AbstractString)
+    e = Symbol(name)
+    haskey(c.spec.reps, e) || throw(ArgumentError("$where: $e is not in [model]"))
+    return e
 end
 
 case_provenance(c::Case) = provenance(c.twin, c.version, c.spec)

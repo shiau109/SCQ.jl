@@ -1,0 +1,5 @@
+module   = "MIST"
+title    = "MIST"
+question = "Measurement-induced state transitions during a readout"
+needs    = "a transmon, a resonator with kappa, their coupling"
+measured = ["field"]         # sections with values measured on the device of the task

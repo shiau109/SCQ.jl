@@ -10,19 +10,25 @@ module FloquetHybridization
 
 using SCQ, LinearAlgebra
 
-function run_case(dir)
+function read_case(dir)
     c = open_case(dir; sections = ("drive", "sweep"))
     dr = section(c, "drive"; required = ("element", "freq", "amp_step", "amp_max"), optional = ("reference",))
     sw = section(c, "sweep"; optional = ("ng", "ej_ec_ratio"))
-    e, f_d = Symbol(dr["element"]), Float64(dr["freq"])
+    e, f_d = task_element(c, dr["element"], "[drive] element"), Float64(dr["freq"])
     refs = String.(vcat(get(dr, "reference", "adiabatic")))
+    all(in(SCQ.Floquet.REFERENCES), refs) || throw(ArgumentError("[drive] reference: unknown name in $refs"))
     amps = collect(0:Float64(dr["amp_step"]):Float64(dr["amp_max"]))
-    only1 = ModelSpec(Dict(e => c.spec.reps[e]))
+    c.spec.reps[e] isa Charge || throw(ArgumentError("model $e with Charge(ncut, nlevels)"))
     here = local_model(c.device, e, resolve(c.device, c.op), c.spec.reps[e]).params
     ngs = haskey(sw, "ng") ? axis(sw["ng"], "[sweep] ng") : [here[:ng]]
     ratios = haskey(sw, "ej_ec_ratio") ? axis(sw["ej_ec_ratio"], "[sweep] ej_ec_ratio") : [here[:Ej] / here[:Ec]]
+    return (; c, sw, e, f_d, refs, amps, here, ngs, ratios)
+end
 
-    n = length(only1.reps[e] isa Charge ? (1:only1.reps[e].nlevels) : throw(ArgumentError("model $e with Charge(ncut, nlevels)")))
+function run_case(dir)
+    (; c, sw, e, f_d, refs, amps, here, ngs, ratios) = read_case(dir)
+    only1 = ModelSpec(Dict(e => c.spec.reps[e]))
+    n = c.spec.reps[e].nlevels
     # The states near the top of the cosine well are what the drive reaches first.
     bound = ceil(Int, sqrt(8 * maximum(ratios)) - 1)
     n < bound && @warn "the model keeps $n levels but the well holds about $bound; resonances with the missing ones do not show"

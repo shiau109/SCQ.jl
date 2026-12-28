@@ -5,12 +5,17 @@ module ReadoutPulse
 
 using SCQ
 
-function run_case(dir)
+function read_case(dir)
     c = open_case(dir; sections = ("readout", "pulse"))
     r = section(c, "readout"; required = ("qubit", "resonator", "line", "t_end", "dt"))
     p = section(c, "pulse"; required = ("shape", "Du"), optional = ("ti", "first", "third", "phase_correction"))
     pulse = Pulse(p["shape"]; (Symbol(k) => v for (k, v) in p if k != "shape")...)
-    q, res = Symbol(r["qubit"]), Symbol(r["resonator"])
+    q, res = task_element(c, r["qubit"], "[readout] qubit"), task_element(c, r["resonator"], "[readout] resonator")
+    return (; c, r, pulse, q, res)
+end
+
+function run_case(dir)
+    (; c, r, pulse, q, res) = read_case(dir)
     sys = assemble(c.device, c.op, c.spec)
     drive = only(x for x in sys.drives if x.line == Symbol(r["line"]))
     sp = diagonalize(sys)

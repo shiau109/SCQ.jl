@@ -1,0 +1,232 @@
+# The HTTP interface. Everything is JSON except the page and the files of a simulation.
+
+const STATIC = joinpath(ROOT, "web", "static")
+const TYPES = Dict(".html" => "text/html; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8",
+                   ".png" => "image/png", ".toml" => "text/plain; charset=utf-8", ".txt" => "text/plain; charset=utf-8",
+                   ".json" => "application/json; charset=utf-8")
+
+"""
+    Config(; data, twins = [], host = "127.0.0.1", port = 8150, threads = half the cores)
+
+`data`: where simulations are kept. `twins`: twin directories the page offers. The page has no login:
+anyone who reaches `host:port` can start and remove simulations.
+"""
+Base.@kwdef struct Config
+    data::String = joinpath(homedir(), "scq_simulations")
+    twins::Vector{String} = String[]
+    host::String = "127.0.0.1"
+    port::Int = 8150
+    threads::Int = max(1, div(Sys.CPU_THREADS, 2))
+end
+
+"""Read a `Config` from a TOML file; relative paths are relative to that file."""
+function read_config(path)
+    t = SCQ.check_keys(TOML.parsefile(path), path; optional = string.(fieldnames(Config)))
+    full(p) = (q = expanduser(p); isabspath(q) ? q : normpath(joinpath(dirname(abspath(path)), q)))
+    haskey(t, "data") && (t["data"] = full(t["data"]))
+    haskey(t, "twins") && (t["twins"] = full.(t["twins"]))
+    return Config(; (Symbol(k) => v for (k, v) in t)...)
+end
+
+struct Server
+    config::Config
+    runner::Runner
+    http::Any
+end
+
+_json(x; status = 200) = HTTP.Response(status, ["Content-Type" => "application/json; charset=utf-8", "Cache-Control" => "no-store"], JSON.json(x))
+_body(req) = JSON.parse(String(req.body); dicttype = Dict{String,Any})
+_query(req) = HTTP.queryparams(HTTP.URI(req.target))
+
+function _file(path; download = false)
+    isfile(path) || throw(NotFound("no such file"))
+    headers = ["Content-Type" => get(TYPES, splitext(path)[2], "application/octet-stream"), "Cache-Control" => "no-cache",
+               "X-Content-Type-Options" => "nosniff"]
+    download && push!(headers, "Content-Disposition" => "attachment; filename=\"$(basename(path))\"")
+    return HTTP.Response(200, headers, read(path))
+end
+
+"""
+Refuse what a page of another site could make a browser send here: a request under a foreign host name,
+and a change that is not JSON (a browser asks before sending JSON to another site, and gets no answer).
+"""
+function _guard(handler, host)
+    own = (host, "localhost", "127.0.0.1", "[::1]")
+    return function (req)
+        name = replace(HTTP.header(req, "Host"), r":\d+$" => "")
+        host == "0.0.0.0" || name in own || return _json(Dict("error" => "unknown host name $name"); status = 403)
+        req.method == "GET" || startswith(HTTP.header(req, "Content-Type"), "application/json") ||
+            return _json(Dict("error" => "send JSON"); status = 415)
+        try
+            return handler(req)
+        catch err
+            err isa NotFound && return _json(Dict("error" => err.msg); status = 404)
+            err isa Union{ArgumentError,TOML.ParserError,KeyError} && return _json(Dict("error" => message(err)); status = 400)
+            @error "$(req.method) $(req.target)" exception = (err, catch_backtrace())
+            return _json(Dict("error" => message(err)); status = 500)
+        end
+    end
+end
+
+# ---------------------------------------------------------------------------
+# Answers
+# ---------------------------------------------------------------------------
+
+function _studies(data)
+    times = Dict{String,Vector{Float64}}()
+    for id in simulation_ids(data)
+        r = read_record(joinpath(data, id))
+        r["status"] == "done" && haskey(r, "seconds") && push!(get!(times, r["study"], Float64[]), r["seconds"])
+    end
+    order = ["transmon_spectrum", "qr_coupling", "qq_coupling", "cz_gate", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist"]
+    rank(s) = something(findfirst(==(s.name), order), length(order) + 1)
+    return [Dict("name" => s.name, "title" => s.title, "question" => s.question, "needs" => s.needs, "measured" => s.measured,
+                 "examples" => [Dict("name" => n, "about" => headline(read(f, String))) for (n, f) in examples(s.name)],
+                 "seconds" => haskey(times, s.name) ? collect(extrema(times[s.name])) : nothing)
+            for s in sort!(collect(values(STUDIES)); by = s -> (rank(s), s.name))]
+end
+
+function _twins(paths)
+    return map(paths) do p
+        try
+            tw = open_twin(p)
+            Dict("path" => p, "chip" => device(tw).chip, "head" => head(tw),
+                 "versions" => [[Dict("id" => "design", "created" => "", "notes" => "design values")];
+                                [Dict("id" => v, "created" => get(version_info(tw, v), "created", ""), "notes" => get(version_info(tw, v), "notes", "")) for v in versions(tw)]])
+        catch err
+            Dict("path" => p, "error" => message(err))
+        end
+    end
+end
+
+"""Where a new simulation starts: a bundled example, or an earlier simulation with its device."""
+function _start(q, data)
+    if haskey(q, "simulation")
+        dir = simulation_dir(data, q["simulation"])
+        r = read_record(dir)
+        d = device(open_twin(joinpath(dir, DEVICE)); version = r["device"]["version"])
+        return Dict("study" => r["study"], "task" => without_twin(read(joinpath(dir, "task.toml"), String)), "title" => r["title"],
+                    "device" => Dict("kind" => "simulation", "id" => q["simulation"], "text" => device_text(d), "from" => r["device"]), "summary" => summary(d))
+    end
+    x = example(q["study"], q["example"])
+    d = parse_device(TOML.parse(x.device))
+    return Dict("study" => q["study"], "task" => x.task, "title" => "",
+                "device" => Dict("kind" => "text", "text" => x.device, "from" => x.from), "summary" => summary(d))
+end
+
+function _twin_device(q, twins)
+    q["path"] in twins || throw(ArgumentError("$(q["path"]) is not one of the twins of this server"))
+    d = device(open_twin(q["path"]); version = q["version"])
+    return Dict("text" => device_text(d), "summary" => summary(d))
+end
+
+function _submit(req, cfg, runner)
+    study(req["study"])
+    c = check(req, cfg.twins, cfg.data)
+    c["ok"] || throw(ArgumentError(c["error"]))
+    id, dir = new_directory(cfg.data, req["study"])
+    try
+        entry = write_case(dir, req, cfg.twins, cfg.data)
+        write_record(dir, Dict{String,Any}("schema" => SCHEMA, "id" => id, "study" => req["study"],
+            "title" => strip(get(req, "title", "")), "note" => strip(get(req, "note", "")), "by" => strip(get(req, "by", "")),
+            "via" => "web", "created" => _stamp(), "status" => "queued", "device" => entry))
+    catch
+        rm(dir; recursive = true)                    # made a moment ago, never listed
+        rethrow()
+    end
+    enqueue!(runner, id)
+    return id
+end
+
+function _list(data, runner)
+    queue = lock(() -> copy(runner.queue), runner.lock)
+    out = map(simulation_ids(data)) do id
+        dir = joinpath(data, id)
+        r = read_record(dir)
+        r["thumbnail"] = r["status"] in ACTIVE ? nothing : thumbnail(dir)
+        r["position"] = findfirst(==(id), queue)
+        r
+    end
+    return sort!(out; by = r -> (r["created"], r["id"]), rev = true)
+end
+
+"""Move a simulation to `<data>/deleted/`: out of the page, not off the disk."""
+function _remove(data, id)
+    dir = simulation_dir(data, id)
+    read_record(dir)["status"] in ACTIVE && throw(ArgumentError("cancel it first"))
+    mkpath(joinpath(data, "deleted"))
+    mv(dir, joinpath(data, "deleted", id))
+    return nothing
+end
+
+function _annotate(runner, data, id, b)
+    simulation_dir(data, id)
+    SCQ.check_keys(b, "request"; optional = ("title", "note"))
+    update!(runner, id, [k => String(strip(v)) for (k, v) in b])
+    return nothing
+end
+
+function _simulation_file(data, req)
+    m = match(r"^/files/([^/]+)/(.+)$", HTTP.URIs.unescapeuri(HTTP.URI(req.target).path))
+    m === nothing && throw(NotFound("no such file"))
+    root = realpath(simulation_dir(data, m[1]))
+    path = joinpath(root, m[2])
+    ispath(path) || throw(NotFound("no such file"))
+    startswith(realpath(path), joinpath(root, "")) || throw(NotFound("no such file"))
+    return _file(path; download = !(splitext(path)[2] in (".png", ".toml", ".txt", ".json")))
+end
+
+# ---------------------------------------------------------------------------
+# The server
+# ---------------------------------------------------------------------------
+
+"""Every address of the page as one function from a request to an answer."""
+function handler(cfg::Config, runner::Runner)
+    data, stamp = cfg.data, code_stamp()
+    r = HTTP.Router(_ -> throw(NotFound("no such page")))
+    page = _ -> _file(joinpath(STATIC, "index.html"))
+    for p in ("/", "/new", "/simulation/{id}")
+        HTTP.register!(r, "GET", p, page)
+    end
+    HTTP.register!(r, "GET", "/static/{name}", req -> begin
+        n = HTTP.getparams(req)["name"]
+        n in readdir(STATIC) || throw(NotFound("no such file"))
+        _file(joinpath(STATIC, n))
+    end)
+    HTTP.register!(r, "GET", "/files/**", req -> _simulation_file(data, req))
+    id(req) = HTTP.getparams(req)["id"]
+    HTTP.register!(r, "GET", "/api/info", _ -> _json(Dict("version" => string(pkgversion(SCQ)), "data" => abspath(data), "host" => gethostname(),
+                                                         "threads" => cfg.threads, "changed" => code_stamp() != stamp)))
+    HTTP.register!(r, "GET", "/api/studies", _ -> _json(_studies(data)))
+    HTTP.register!(r, "GET", "/api/twins", _ -> _json(_twins(cfg.twins)))
+    HTTP.register!(r, "GET", "/api/twin", req -> _json(_twin_device(_query(req), cfg.twins)))
+    HTTP.register!(r, "GET", "/api/start", req -> _json(_start(_query(req), data)))
+    HTTP.register!(r, "POST", "/api/check", req -> _json(check(_body(req), cfg.twins, data)))
+    HTTP.register!(r, "GET", "/api/simulations", _ -> _json(_list(data, runner)))
+    HTTP.register!(r, "POST", "/api/simulations", req -> _json(Dict("id" => _submit(_body(req), cfg, runner))))
+    HTTP.register!(r, "GET", "/api/simulations/{id}", req -> _json(details(data, id(req))))
+    HTTP.register!(r, "POST", "/api/simulations/{id}/cancel", req -> _json(Dict("cancelled" => cancel!(runner, id(req)))))
+    HTTP.register!(r, "POST", "/api/simulations/{id}/remove", req -> (_remove(data, id(req)); _json(Dict("ok" => true))))
+    HTTP.register!(r, "POST", "/api/simulations/{id}/annotate", req -> (_annotate(runner, data, id(req), _body(req)); _json(Dict("ok" => true))))
+    return _guard(r, cfg.host)
+end
+
+"""
+    serve(config; verbose = true) -> Server
+
+Start the queue and the page. `close` ends both; a running simulation is then marked interrupted by
+the next server.
+"""
+function serve(cfg::Config; verbose = true)
+    mkpath(cfg.data)
+    runner = Runner(cfg.data, cfg.threads)
+    http = HTTP.serve!(handler(cfg, runner), cfg.host, cfg.port; verbose = -1)
+    start!(runner)
+    verbose && println("SCQ.jl simulations: http://$(cfg.host == "0.0.0.0" ? gethostname() : cfg.host):$(cfg.port)/\n  data    ",
+                       abspath(cfg.data), "\n  twins   ", isempty(cfg.twins) ? "none" : join(cfg.twins, "\n          "), "\n  threads ", cfg.threads)
+    flush(stdout)
+    return Server(cfg, runner, http)
+end
+
+Base.close(s::Server) = (close!(s.runner); close(s.http); nothing)
+Base.wait(s::Server) = wait(s.http)

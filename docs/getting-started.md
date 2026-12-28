@@ -75,7 +75,8 @@ julia studies/transfer/export.jl studies/transfer/example_steps
 
 With no argument a study runs its bundled example. For your own run, copy the example's `task.toml` to
 a new directory outside this repository, change `[twin] path`, and pass that directory. Results and
-figures appear in its `output/`. `studies/README.md` lists the studies; `CONVENTIONS.md` explains the
+figures appear in its `output/`. The same from a browser, with a record of every run: `web/README.md`.
+`studies/README.md` lists the studies; `CONVENTIONS.md` explains the
 task file.
 
 Starting Julia takes most of a short run. `julia -i dev/repl.jl` opens a session that stays warm:

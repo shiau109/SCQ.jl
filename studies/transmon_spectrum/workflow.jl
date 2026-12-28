@@ -11,11 +11,16 @@ function with_ratio(d, e, ratio)
     return with_params(d, Dict((e, key) => Param(Fixed(ratio * nominal(d, e, :Ec)), :freq; source = "swept")))
 end
 
-function run_case(dir)
+function read_case(dir)
     c = open_case(dir; sections = ("sweep",))
     sw = section(c, "sweep"; required = ("element", "variable", "values"))
-    e, var, x = Symbol(sw["element"]), sw["variable"], axis(sw["values"], "[sweep] values")
+    e, var, x = task_element(c, sw["element"], "[sweep] element"), sw["variable"], axis(sw["values"], "[sweep] values")
     var in ("ng", "ej_ec_ratio") || throw(ArgumentError("[sweep] variable must be ng or ej_ec_ratio, got $(repr(var))"))
+    return (; c, e, var, x)
+end
+
+function run_case(dir)
+    (; c, e, var, x) = read_case(dir)
     rep = c.spec.reps[e]
     levels(d, op, r) = local_model(d, e, resolve(d, op), r).E
     at(v) = var == "ng" ? (c.device, at_point(c.op, e; ng = v)) : (with_ratio(c.device, e, v), c.op)

@@ -7,15 +7,21 @@ the package never uses a study.
 
 ```
 studies/<study>/
-  workflow.jl    a module with run_case(dir): reads the case, computes, writes the results
+  workflow.jl    a module with read_case(dir): reads and checks the case, computes nothing long;
+                 and run_case(dir): calls read_case, computes, writes the results
   run.jl         the entry: julia run.jl [<case-dir>]
   export.jl      the figures: julia export.jl [<case-dir>]; reads results only, computes nothing
   example/       a small case that runs in seconds (example_<x>/ when there are several)
   README.md      what it answers, its task sections, its output
+  study.toml     how the web page names it: module, title, question, needs; and `measured`, the
+                 task sections that hold values measured on the device of the task
 ```
 
 A study parses no device. It opens a twin, states a model and an operating point, and calls
 `assemble`, `predict`, `evolve` and the other functions of the package.
+
+`read_case` finds every mistake that can be found without computing, because the web page calls it before a
+simulation starts. Element names go through `task_element`, which checks them against `[model]`.
 
 **When to move code into `src/`:** when a second study needs it. Until then it stays in the study.
 

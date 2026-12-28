@@ -1,0 +1,17 @@
+# Copy to config.toml (not tracked) and change what is needed. Every key is optional.
+
+# Where simulations are kept. Outside this repository.
+data = "~/scq_simulations"
+
+# Twins the page offers as a source of parameters. They are read, never written.
+twins = [
+    # "~/scq-reports/reports/crossv1/twin",
+]
+
+# 127.0.0.1: only this machine. The page has no login, so anyone who can reach another address can
+# start and remove simulations.
+host = "127.0.0.1"
+port = 8150
+
+# Threads of the computing process. Default: half of the cores.
+# threads = 8
