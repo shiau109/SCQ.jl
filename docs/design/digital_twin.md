@@ -556,13 +556,26 @@ the models of its own and of later stages that hold the same elements or more,
 and `commit!` refuses the plan when a pull moved by more than 3. (Versions that
 are committed one after another are not checked against each other.) The record
 filter `elements = ["q1", "r1"]` takes every record that uses no other element.
+
+**A parameter that serves one stage only** goes into the stage's `locals`. A pair
+with its coupler is fitted without the resonators (four or five elements are too
+many levels), so the `Ej_max` of its qubits also takes up the resonators' shift:
+right in that model, wrong in the device. A local parameter has its design prior,
+is judged only in its own stage's model, and is not written into the version.
+
+**Using a version.** `anchor(device, op, spec, f01)` moves `Ej_max` (or
+`flux_offset`) until the dressed f01 of each element is the one measured now. It
+undoes drift, and it is the counterpart of `locals` when a pair is modelled
+without its resonators. The result is a device for one question, never a version.
+`sample_devices(tw, version, n)` draws devices from the covariances stored with
+the version and its ancestors; the spread of an answer over them is its
+uncertainty. Parameters that were held in the fits are held here too.
 A typical order:
 
 1. each transmon with its resonator: f01(V), alpha, f_r, chi;
 2. rates: kappa, T1;
-3. each pair with its coupler: ZZ and f01 against the coupler. Their f01 needs
-   the resonators in the model as well, or an Ej_max that takes up their shift
-   and is not committed.
+3. each pair with its coupler: ZZ and f01 against the coupler, with the qubits'
+   Ej_max as `locals`.
 
 **Later:**
 
@@ -773,6 +786,14 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
   (sec. 9).
 - several targets that sweep their own flux lines in one run sweep them at the
   same time (user, sec. 9.4).
+
+2026-12-28 (after the first use on hardware, 2X2Q; branch `feature/cz-study`):
+
+- the twin's use so far is where a two-qubit gate sits and whether a suspected
+  cause can explain a measurement. The scripts written that morning became the
+  study `cz_gate`, `locals`, `anchor` and `sample_devices` (sec. 8);
+- a prediction is a parameter for the next run, never a value for SCQO's stores:
+  those take measured values only.
 
 2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
 `fix/twin-calibration`):

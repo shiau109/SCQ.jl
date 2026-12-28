@@ -82,4 +82,25 @@
         @test occursin("overlap", errmsg(() -> step!(step!(Schedule(), :a, 0, 5, 0.1), :a, 4, 6, 0.1)))
         @test occursin("t_on < t_off", errmsg(() -> gate!(Schedule(), :ab, 5, 5)))
     end
+
+    @testset "anchor: the device moved to today's f01" begin
+        d = device(open_twin(joinpath(@__DIR__, "..", "devices", "pair_with_coupler")))
+        spec = ModelSpec(q1 = Charge(10, 4), q2 = Charge(10, 3), c = Charge(10, 3))
+        op = OpPoint(q2_z = 0.05, c_z = 0.26)
+        now = Dict(:q1 => 5.19, :q2 => 4.61)
+        a, ch = anchor(d, op, spec, now; by = Dict(:q2 => :flux_offset))
+        # dressed, both at once, and through the parameter asked for
+        @test predict(a, :f01, :q1, op, spec) ≈ 5.19 atol = 1e-8
+        @test predict(a, :f01, :q2, op, spec) ≈ 4.61 atol = 1e-8
+        @test nominal(a, :q2, :Ej_max) == nominal(d, :q2, :Ej_max) && nominal(a, :q1, :flux_offset) == 0
+        @test [(x.element, x.parameter) for x in ch] == [(:q1, :Ej_max), (:q2, :flux_offset)]
+        @test ch[1].missed ≈ 5.19 - predict(d, :f01, :q1, op, spec) atol = 1e-12
+        @test 0 < nominal(a, :q2, :flux_offset) < 0.2                    # the nearer of the two solutions
+        # the device it came from is untouched, and what is already right stays
+        same, ch = anchor(a, op, spec, now)
+        @test all(x -> x.from == x.to, ch)
+        @test occursin("cannot reach", errmsg(() -> anchor(d, op, spec, Dict(:q2 => 5.5); by = Dict(:q2 => :flux_offset))))
+        @test occursin("not in the model", errmsg(() -> anchor(d, op, ModelSpec(q1 = Charge(10, 3)), Dict(:q2 => 4.6))))
+        @test occursin("has no f01", errmsg(() -> anchor(d, op, spec, Dict(:q1 => 5.2); by = Dict(:q2 => :Ej))))
+    end
 end

@@ -33,6 +33,8 @@ The twin of a real chip is data, not code: it lives in `scq-reports/reports/<chi
   replaced by its middle.
 - **No silent defaults in files.** Every reader rejects keys it does not know.
 - **Versions and records of a twin are never edited.** Calibrate again instead.
+- **A fit of a pair leaves its qubits alone.** Modelled without the resonators, the `Ej_max` that
+  fits is not the qubit's: list it under `locals`, and `anchor` the device when that model is used.
 - A dressed state has a name only when its overlap is at least 0.6; near a crossing the query
   throws `AmbiguousLabel`. Catch that error, do not lower the threshold to get a number.
 

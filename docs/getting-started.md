@@ -104,6 +104,29 @@ In the report, look at:
 
 Fit parameters that dress each other together, for example a qubit, its resonator and their
 coupling. A staged plan (`run_plan`) selects their records with `elements = ["q1", "r1"]`.
+
+A pair with its coupler is a stage without the resonators. There the qubits' `Ej_max` also takes up the
+resonators' shift, so it belongs to that stage only:
+
+```toml
+[[stage]]
+name    = "c23"
+free    = ["q2.Ej_max", "q3.Ej_max", "c23.Ej_max", "c23.flux_offset", "c23_z.M.c23", "q2_c23.g", "q3_c23.g", "q2_q3.g"]
+locals  = ["q2.Ej_max", "q3.Ej_max"]                  # fitted here, not written into the version
+spec    = { q2 = "Charge(12,4)", q3 = "Charge(12,3)", c23 = "Charge(12,3)" }
+records = { file = "20261228-081329" }                 # the runs, by the start of their names
+```
+
+## Ask about today's chip
+
+A chip drifts between calibrations. `anchor` moves the device to the f01 measured now, for one question:
+
+```julia
+dev, changes = anchor(d, op, spec, Dict(:q2 => 5.18261, :q3 => 4.674851); by = Dict(:q3 => :flux_offset))
+```
+
+`changes` says how far each parameter went, to be compared with its `sigma`. For the uncertainty of an
+answer, ask it of `sample_devices(tw, version, 48)` as well.
 Start Julia with threads (`julia -t 4`) when the model has several elements.
 
 Sections 8 and 9 of the design document say what is done and why.

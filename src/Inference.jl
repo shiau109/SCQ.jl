@@ -31,6 +31,7 @@ Rules:
 module Inference
 
 using LinearAlgebra
+using Random: MersenneTwister
 using TOML
 using SpecialFunctions: erfinv
 using ..Params
@@ -44,6 +45,7 @@ using ..Observables
 import ..Twins: commit!
 
 export transmon_from, Profile, Marginalize, Calibration, Estimate, calibrate, estimate, run_plan, read_plan,
+       sample_devices,
        shifted_records
 
 # ---------------------------------------------------------------------------
@@ -579,7 +581,8 @@ end
 
 The result of `calibrate`; printing it gives the report.
 
-- `device`: the base device with the estimates put in (as `Gaussian`);
+- `device`: the base device with the estimates put in (as `Gaussian`), except the
+  `locals`: those belong to this fit's model only, and keep the base's value;
 - `estimates`, `covariance`: the fitted numbers, in the same order;
 - `residuals`: per record `(record, predicted, pull)`, pull = (predicted - value) / sigma;
 - `chi2_data`, `chi2_prior`, `dof`, `chi2_red`: `dof` counts the prior terms as data;
@@ -613,6 +616,7 @@ struct Calibration
     prior::String
     design_hash::String
     notes::Vector{String}
+    locals::Vector{String}
 end
 
 """The `Estimate` called `name` (`"q1.Ec"`, or `"q1.flux_offset@CD3"` with several cooldowns)."""
@@ -639,6 +643,10 @@ Fit the `free` parameters to `records`. Nothing is written; see `commit!`.
 - `nuisance`: `Dict("q1.ng" => Profile(5))` or `Marginalize(8)`, for parameters
   whose belief is an interval;
 - `start`: starting values, needed for a parameter the twin does not know;
+- `locals`: free parameters that serve this fit only. The model leaves out what
+  dresses an element (the resonator of a qubit, say), so its Ej_max takes that
+  shift up: right in this model, wrong in the device. `anchor` does the same when
+  the model is used;
 - `cooldown`: which cooldown's values go into the device, needed when the
   records span several and a `:cooldown` parameter is free;
 - `nstart`: how many starting points to try (default 8). f01 is periodic in
@@ -651,7 +659,7 @@ Fit the `free` parameters to `records`. Nothing is written; see `commit!`.
 went into that version or its ancestors.
 """
 function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
-                   free, spec::ModelSpec, nuisance = Dict(), start = Dict(),
+                   free, spec::ModelSpec, nuisance = Dict(), start = Dict(), locals = String[],
                    cooldown::Union{AbstractString,Nothing} = nothing, nstart::Integer = 8,
                    base_id::AbstractString = "", prior_id::AbstractString = "",
                    design_hash::AbstractString = "")
@@ -664,6 +672,14 @@ function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
     starts = Dict{Key,Float64}(_key(k) => v for (k, v) in start)
     stray = setdiff(keys(starts), keys_)
     isempty(stray) || throw(ArgumentError("`start` names $(join(_name.(stray), ", ")), not a free parameter"))
+
+    own = Key[_key(k) for k in locals]
+    for k in own
+        k in keys_ || throw(ArgumentError("`locals` names $(_name(k)), not a free parameter"))
+        _getparam(base, k) === nothing && throw(ArgumentError(
+            "$(_name(k)) cannot be local: the device has no value for it to keep"))
+    end
+    length(own) < length(keys_) || throw(ArgumentError("every free parameter is local: nothing would be calibrated"))
 
     beliefs = Dict{Key,Interval}()
     for k in keys(nuis)
@@ -737,7 +753,7 @@ function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
     dev = with_params(base, Dict{Any,Param}(
         e.key => Param(isfinite(e.sigma) ? Gaussian(e.value, e.sigma) : Fixed(e.value),
                        s.kind; source = "calib", scope = s.scope)
-        for (e, s) in zip(est, slots) if e.cooldown === nothing || e.cooldown == cooldown))
+        for (e, s) in zip(est, slots) if (e.cooldown === nothing || e.cooldown == cooldown) && !(e.key in own)))
 
     return Calibration(dev, est, cov,
         [(record = r, predicted = q, pull = (q - r.value) / r.sigma) for (r, q) in zip(recs, pred)],
@@ -749,7 +765,8 @@ function calibrate(base::Device, prior::Device, recs::AbstractVector{Record};
         tried, fits[1].agreeing, spec, Dict(_name(k) => r for (k, r) in nuis),
         String(base_id), String(prior_id), String(design_hash),
         vcat(_notes(base, spec, keys_, nuis, cooldowns), nf > 1 && 1 / sum(abs2, w) < 1.5 ?
-            ["the records single out one Profile point; use a finer grid, or free the nuisance parameter"] : String[]))
+            ["the records single out one Profile point; use a finer grid, or free the nuisance parameter"] : String[]),
+        _name.(own))
 end
 
 """All combinations of nuisance values, as `Dict`s; `[Dict()]` when there are none."""
@@ -834,7 +851,7 @@ function commit!(tw::Twin, cal::Calibration; notes::AbstractString = "", set_hea
         "stage of a plan; commit the whole result of `run_plan`"))
     cal.design_hash == content_hash(device(tw; version = "design")) || throw(ArgumentError(
         "design.toml has changed since this calibration; calibrate again"))
-    return commit!(tw, _stamped(tw, cal.device, cal.estimates); method, parent,
+    return commit!(tw, _stamped(tw, cal.device, _kept(cal)); method, parent,
                    records = [r.record for r in cal.residuals], spec = spec_string(cal.spec),
                    summary = _summary(cal), notes, set_head)
 end
@@ -852,13 +869,16 @@ function commit!(tw::Twin, stages::AbstractVector{<:Pair{<:AbstractString,Calibr
     cals[1].design_hash == content_hash(device(tw; version = "design")) || throw(ArgumentError(
         "design.toml has changed since this calibration; calibrate again"))
     allow_shifted || _refuse_shifted(stages)
-    ests = reduce(vcat, [c.estimates for c in cals])
+    ests = reduce(vcat, [_kept(c) for c in cals])
     return commit!(tw, _stamped(tw, cals[end].device, ests); method = "calibrate:wls:staged",
                    parent = cals[1].base, records = [r.record for c in cals for r in c.residuals],
                    spec = join(("[$n] $(spec_string(c.spec))" for (n, c) in stages), " | "),
                    summary = Dict("stages" => [merge(_summary(c), Dict("name" => n)) for (n, c) in stages]),
                    notes, set_head)
 end
+
+"""The estimates that describe the device: all but the `locals`."""
+_kept(cal::Calibration) = [e for e in cal.estimates if !(_name(e.key) in cal.locals)]
 
 """`dev` with the source of every estimated parameter set to the coming version."""
 function _stamped(tw, dev, ests)
@@ -875,6 +895,7 @@ function _summary(cal::Calibration)
         "free" => [e.name for e in cal.estimates], "values" => [e.value for e in cal.estimates],
         "covariance" => [cal.covariance[i, :] for i in axes(cal.covariance, 1)])
     cal.dof > 0 && (summary["chi2_red"] = cal.chi2_red)
+    isempty(cal.locals) || (summary["locals"] = cal.locals)
     isempty(cal.nuisance) || (summary["nuisance"] = Dict(k => _rule_string(r) for (k, r) in cal.nuisance))
     return summary
 end
@@ -883,7 +904,7 @@ end
 # Staged plans
 # ---------------------------------------------------------------------------
 
-const _STAGE_KEYS = ("name", "free", "records", "spec", "nuisance", "start", "cooldown", "nstart")
+const _STAGE_KEYS = ("name", "free", "records", "spec", "nuisance", "start", "cooldown", "nstart", "locals")
 
 """
     read_plan(path) -> Vector of stages
@@ -899,7 +920,11 @@ A staged calibration plan:
 
 `records` may filter by `observable`, by `cooldown`, and by either `target` (the
 record's target is exactly these names) or `elements` (it uses no other names:
-`["q1", "r1"]` takes the f01 of q1, the f_r of r1 and the chi of both).
+`["q1", "r1"]` takes the f01 of q1, the f_r of r1 and the chi of both). `file` takes
+the record files whose names begin with one of the given strings (a run's time stamp).
+
+`locals = ["q1.Ej_max"]` names free parameters that serve this stage only (see
+`calibrate`): a pair with its coupler, modelled without the resonators.
 """
 function read_plan(path::AbstractString)
     raw = TOML.parsefile(path)
@@ -917,13 +942,14 @@ function _stage(s, where)
         haskey(s, k) || throw(ArgumentError("$where: missing `$k`"))
     end
     filt = get(s, "records", Dict())
-    bad = setdiff(keys(filt), ("observable", "target", "elements", "cooldown"))
+    bad = setdiff(keys(filt), ("observable", "target", "elements", "cooldown", "file"))
     isempty(bad) || throw(ArgumentError("$where: unknown record filter(s) $(join(sort!(collect(bad)), ", "))"))
     haskey(filt, "target") && haskey(filt, "elements") &&
         throw(ArgumentError("$where: filter the records by `target` or by `elements`, not both"))
     return (name = String(get(s, "name", where)), free = String.(s["free"]), spec = parse_spec(s["spec"]),
             filter = filt, nuisance = Dict(k => _parse_rule(v) for (k, v) in get(s, "nuisance", Dict())),
-            start = get(s, "start", Dict()), cooldown = get(s, "cooldown", nothing), nstart = get(s, "nstart", 8))
+            start = get(s, "start", Dict()), cooldown = get(s, "cooldown", nothing), nstart = get(s, "nstart", 8),
+            locals = String.(get(s, "locals", String[])))
 end
 
 function _parse_rule(v)
@@ -935,6 +961,7 @@ end
 _matches(r::Record, filt) =
     (!haskey(filt, "observable") || String(r.observable) in vcat(filt["observable"])) &&
     (!haskey(filt, "cooldown") || r.cooldown in vcat(filt["cooldown"])) &&
+    (!haskey(filt, "file") || any(startswith(get(r.source, "file", ""), f) for f in vcat(filt["file"]))) &&
     (!haskey(filt, "target") || Set(String.(r.target)) == Set(vcat(filt["target"]))) &&
     (!haskey(filt, "elements") || issubset(String.(r.target), vcat(filt["elements"])))
 
@@ -944,7 +971,8 @@ _matches(r::Record, filt) =
 Run the stages in order (`plan` is a path or the result of `read_plan`). Each
 starts from the device of the one before. A parameter freed for the first time
 has its design prior; one freed again has the earlier stage's estimate as its
-prior, and the two stages may then not share records. Nothing is written:
+prior, and the two stages may then not share records (a local parameter keeps its
+design prior, and leaves no estimate behind). Nothing is written:
 `commit!(tw, result)` writes the whole plan as one version.
 
 A later stage can spoil an earlier one: q1 fitted alone, then its coupling to r1,
@@ -956,24 +984,27 @@ run_plan(tw::Twin, path::AbstractString; kwargs...) = run_plan(tw, read_plan(pat
 function run_plan(tw::Twin, stages::AbstractVector; records::AbstractVector{Record} = Twins.records(tw), base = :head)
     base_id = base === :head ? head(tw) : String(base)
     dev, prior = device(tw; version = base_id), device(tw; version = "design")
-    hash = content_hash(prior)
+    design, hash = prior, content_hash(prior)
     used = Dict{Key,Set{Int}}()          # records behind each estimate so far
     out = Pair{String,Calibration}[]
     for st in stages
         idx = findall(r -> _matches(r, st.filter), records)
         isempty(idx) && throw(ArgumentError("stage \"$(st.name)\": no record matches its filter"))
-        for k in _key.(st.free)
+        for k in setdiff(_key.(st.free), _key.(get(st, :locals, String[])))
             isempty(intersect(get(used, k, Set{Int}()), idx)) || throw(ArgumentError(
                 "stage \"$(st.name)\" frees $(_name(k)) again on records an earlier stage already used for it; " *
                 "that would count them twice"))
         end
-        cal = calibrate(dev, prior, records[idx]; st.free, st.spec, st.nuisance, st.start, st.cooldown,
-                        st.nstart, base_id = isempty(out) ? base_id : "", prior_id = "design", design_hash = hash)
+        own = get(st, :locals, String[])
+        with_design = with_params(prior, Dict{Any,Param}(
+            k => _getparam(design, k) for k in _key.(own) if _getparam(design, k) !== nothing))
+        cal = calibrate(dev, with_design, records[idx]; st.free, st.spec, st.nuisance, st.start, st.cooldown,
+                        st.nstart, locals = own, base_id = isempty(out) ? base_id : "", prior_id = "design", design_hash = hash)
         isempty(cal.undetermined) || throw(ArgumentError(
             "stage \"$(st.name)\" does not determine $(join(cal.undetermined, ", "))"))
-        done = Dict{Any,Param}(e.key => _getparam(cal.device, e.key) for e in cal.estimates)
+        done = Dict{Any,Param}(e.key => _getparam(cal.device, e.key) for e in _kept(cal))
         dev, prior = cal.device, with_params(prior, done)
-        for e in cal.estimates
+        for e in _kept(cal)
             union!(get!(used, e.key, Set{Int}()), idx)
         end
         push!(out, st.name => cal)
@@ -985,7 +1016,7 @@ end
     shifted_records(result_of_run_plan; tolerance = 3.0) -> Vector
 
 The records that the finished plan no longer describes as the stage that used
-them did. Each is predicted with the final parameters, in the model of its own
+them did. Each is predicted with the final parameters (and a stage's `locals`), in the model of its own
 stage and of every later stage that models the same elements or more, and is
 listed when its pull has moved by more than `tolerance` sigma: `(record, stage,
 pull, model, final)`, where `pull` is the one after its own stage and `model`
@@ -994,19 +1025,21 @@ answer there).
 """
 function shifted_records(stages::AbstractVector{<:Pair{<:AbstractString,Calibration}}; tolerance::Real = 3.0)
     out = @NamedTuple{record::Record, stage::String, pull::Float64, model::String, final::Float64}[]
+    put(d, ests) = with_params(d, Dict{Any,Param}(
+        e.key => (q = _getparam(d, e.key); Param(Fixed(e.value), q.kind; scope = q.scope)) for e in ests))
     "The device after stage k, with the parameters of the record's own cooldown."
-    after(k, r) = (d = stages[k].second.device; with_params(d, Dict{Any,Param}(
-        e.key => (q = _getparam(d, e.key); Param(Fixed(e.value), q.kind; scope = q.scope))
-        for (_, c) in stages[1:k] for e in c.estimates if e.cooldown == r.cooldown)))
+    after(k, r) = put(stages[k].second.device, [e for (_, c) in stages[1:k] for e in _kept(c) if e.cooldown == r.cooldown])
+    "The same as the model of `c` sees it."
+    seen(d, c, r) = put(d, [e for e in c.estimates if _name(e.key) in c.locals && e.cooldown in (nothing, r.cooldown)])
     for (i, (name, cal)) in enumerate(stages), (r, _, _) in cal.residuals
         # not the pull of the report: with a Profile that one is an average over the fits
-        first_ = _pull(after(i, r), r, cal)
+        first_ = _pull(seen(after(i, r), cal, r), r, cal)
         final = after(length(stages), r)
         worst = nothing
         for (later, c) in stages[i:end]
             # a model without some of the stage's elements answers another question
             issubset(modelled(cal.spec), modelled(c.spec)) || continue
-            pull = _pull(final, r, c)
+            pull = _pull(seen(final, c, r), r, c)
             moved = isnan(pull) ? Inf : abs(pull - first_)
             moved > tolerance && (worst === nothing || moved > worst[1]) && (worst = (moved, String(later), pull))
         end
@@ -1049,6 +1082,47 @@ function _refuse_shifted(stages)
 end
 
 # ---------------------------------------------------------------------------
+# What a version leaves open
+# ---------------------------------------------------------------------------
+
+"""
+    sample_devices(tw, version, n; seed = 1) -> Vector{Device}
+
+`n` devices drawn from the uncertainty of a version: every calibrated parameter
+from the covariance of the fit it came from, in that version or an ancestor. The
+spread of a prediction over them is its uncertainty, correlations included.
+Parameters no fit has touched stay at their nominal value, as they did in the fits.
+"""
+function sample_devices(tw::Twin, version::AbstractString, n::Integer; seed::Integer = 1)
+    dev = device(tw; version)
+    blocks, seen, v = [], Set{Key}(), String(version)
+    while v != "design"                       # newest first: a later fit of a parameter replaces an earlier one
+        info = version_info(tw, v)
+        s = info["summary"]
+        for b in reverse(get(s, "stages", [s]))
+            haskey(b, "covariance") || continue
+            names = first.(split.(b["free"], "@"))
+            keep = [j for j in eachindex(names) if !(names[j] in get(b, "locals", [])) && !(_key(names[j]) in seen) &&
+                    nominal(_getparam(dev, _key(names[j]))) == b["values"][j]]     # not another cooldown's value
+            isempty(keep) && continue
+            union!(seen, _key.(names[keep]))
+            C = Float64.(stack(b["covariance"]))[keep, keep]
+            F = eigen(Symmetric(C))
+            push!(blocks, (_key.(names[keep]), Float64.(b["values"][keep]), F.vectors * Diagonal(sqrt.(max.(F.values, 0.0)))))
+        end
+        v = info["parent"]
+    end
+    rng = MersenneTwister(seed)
+    return map(1:n) do _
+        with_params(dev, Dict{Any,Param}(k => begin
+                q = _getparam(dev, k)
+                lo, hi = _bounds(k, q.belief)
+                Param(Fixed(clamp(k[end] == :d ? abs(y) : y, lo, hi)), q.kind; scope = q.scope)
+            end for (ks, m, L) in blocks for (k, y) in zip(ks, m .+ L * randn(rng, length(m)))))
+    end
+end
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 
@@ -1072,7 +1146,7 @@ function Base.show(io::IO, ::MIME"text/plain", cal::Calibration)
     println(io, "\n  parameter: estimate ± sigma   (prior)")
     for e in cal.estimates
         println(io, "    ", e.name, ": ", _g(e.value), " ± ", _g2(e.sigma), "   (", _prior_string(e.prior), ")",
-                e.at_bound ? "   AT ITS BOUND" : "")
+                e.at_bound ? "   AT ITS BOUND" : "", _name(e.key) in cal.locals ? "   this model only" : "")
     end
     println(io, "\n  identifiability (below 1, the records say less than the prior):")
     for d in cal.directions

@@ -14,6 +14,7 @@ julia         studies/<study>/export.jl [<case-dir>]     # writes <case-dir>/out
 | `qr_coupling` | dressed levels of a transmon and a resonator, and the resonator frequency against photon number | a transmon, a resonator, their coupling |
 | `qq_coupling` | ZZ and exchange shift while one transmon is tuned | two coupled transmons, one tunable |
 | `transfer` | where an excitation goes while couplings are switched, qubits are tuned, or a flux is modulated | any network; what moves must be a tunable transmon |
+| `cz_gate` | where a flux-activated CZ sits, its uncertainty, and the amplitudes to start tuning from | two tunable transmons, a tunable coupler, their flux lines |
 | `readout_pulse_shaping` | the resonator field under a shaped pulse, for the qubit in 0 and 1 | a transmon, a resonator with kappa, a drive line |
 | `floquet_hybridization` | quasienergies of a driven transmon and how strongly 0 and 1 hybridize | a transmon |
 | `mist` | measurement-induced state transitions: populations of the Floquet modes during a readout | a transmon, a resonator with kappa, their coupling |
