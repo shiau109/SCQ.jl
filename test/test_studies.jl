@@ -4,7 +4,7 @@ using HDF5, LinearAlgebra
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -59,6 +59,44 @@ using HDF5, LinearAlgebra
         @test real(sum(diag(rho))) ≈ 1 atol = 1e-6
         bad = copy_case("transfer", "example_gates", "dissipation = true" => "disipation = true")
         @test occursin("disipation", errmsg(() -> Transfer.run_case(bad)))
+    end
+    @testset "cz_gate" begin
+        dir = copy_case("cz_gate", "example")
+        r = result(CZGate.run_case(dir))
+        k = CZGate.read_case(dir)
+        dev = first(CZGate.anchored(k, k.c.device))
+        @test r["gate_on_edge"] == 0 && r["gate_kept"] > 0.99 && abs(abs(r["gate_phase"]) - pi) < 0.05
+        # the edges take coupling time away, so the coupler goes further than for the square pulse
+        @test abs(r["gate"][2]) > abs(r["square"][2])
+        # one swing: |11> comes back after the whole pulse and is in |2,0> after half of it. The sudden
+        # switching costs a few percent to the coupler, which the edges below do not
+        idle = CZGate.pulsed(k, dev, 0.0, 0.0)
+        v = idle.V[:, dressed_index(idle, Dict(:q1 => 1, :q2 => 1))[1]]
+        @test CZGate.returned(k, dev, v, r["square"]..., 48.0) > 0.9
+        @test CZGate.returned(k, dev, v, r["square"]..., 24.0) < 0.05
+
+        # the same pulses through the Schrodinger equation of SCQ.Dynamics
+        s, T, edge = Schedule(), 48.0, 8.0
+        for (e, m, a) in ((:q1, 1.1, r["gate"][1]), (:c, 1.3, r["gate"][2]))
+            modulate!(s, e, t -> m * a * CZGate.height(clamp(t, 0, T), T, edge))
+        end
+        m = time_model(dev, k.op, k.spec, s, 0:0.5:T)
+        names = (Dict{Symbol,Int}(), Dict(:q2 => 1), Dict(:q1 => 1), Dict(:q1 => 1, :q2 => 1))
+        a = map(names) do l
+            col, E = dressed_index(idle, l)[1], dressed_energy(idle, l)
+            psi = evolve(m, l, 0:0.5:T; observables = [one(zeros(36, 36))], save_at = [T], dressed = true).states[1]
+            # the solver starts from an eigenvector of its own; its sign drops out of |a| but not of the phase
+            start = diagonalize(m.sys).V[:, dressed_index(diagonalize(m.sys), l)[1]]
+            dot(start, psi[:, 1]) * cis(2pi * E * T)
+        end
+        @test abs2(a[4]) ≈ r["gate_kept"] atol = 2e-3
+        @test abs2(a[3]) ≈ r["gate_kept_moving"] atol = 2e-3
+        @test abs(rem2pi(angle(a[4] * a[1] / (a[2] * a[3])) - r["gate_phase"], RoundNearest)) < 0.02
+
+        weak = copy_case("cz_gate", "example", "max = -0.24, length = 23" => "max = -0.03, length = 2")
+        @test occursin("splitting stays below", errmsg(() -> CZGate.run_case(weak)))
+        far = copy_case("cz_gate", "example", "[0.0, 0.25]" => "[0.0, 0.05]")
+        @test occursin("do not cross", errmsg(() -> CZGate.run_case(far)))
     end
     @testset "readout_pulse_shaping" begin
         r = result(ReadoutPulse.run_case(copy_case("readout_pulse_shaping", "example", "dt        = 0.5" => "dt = 1.0")))

@@ -556,13 +556,26 @@ the models of its own and of later stages that hold the same elements or more,
 and `commit!` refuses the plan when a pull moved by more than 3. (Versions that
 are committed one after another are not checked against each other.) The record
 filter `elements = ["q1", "r1"]` takes every record that uses no other element.
+
+**A parameter that serves one stage only** goes into the stage's `locals`. A pair
+with its coupler is fitted without the resonators (four or five elements are too
+many levels), so the `Ej_max` of its qubits also takes up the resonators' shift:
+right in that model, wrong in the device. A local parameter has its design prior,
+is judged only in its own stage's model, and is not written into the version.
+
+**Using a version.** `anchor(device, op, spec, f01)` moves `Ej_max` (or
+`flux_offset`) until the dressed f01 of each element is the one measured now. It
+undoes drift, and it is the counterpart of `locals` when a pair is modelled
+without its resonators. The result is a device for one question, never a version.
+`sample_devices(tw, version, n)` draws devices from the covariances stored with
+the version and its ancestors; the spread of an answer over them is its
+uncertainty. Parameters that were held in the fits are held here too.
 A typical order:
 
 1. each transmon with its resonator: f01(V), alpha, f_r, chi;
 2. rates: kappa, T1;
-3. each pair with its coupler: ZZ and f01 against the coupler. Their f01 needs
-   the resonators in the model as well, or an Ej_max that takes up their shift
-   and is not committed.
+3. each pair with its coupler: ZZ and f01 against the coupler, with the qubits'
+   Ej_max as `locals`.
 
 **Later:**
 
@@ -656,10 +669,18 @@ has one).
   pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
   sweet spot, the import checks the axis against it and refuses on a
   contradiction.
+- **A record's voltage is the voltage at the output.** A flux pulse of the Qblox
+  drivers left the module 1/sqrt(2) smaller than asked until 2026-12-28 13:10
+  (+08:00): their flux sequencers are modulated, the standing bias is not. The
+  import converts the pulses of such runs and writes `pulse_scale` into the record
+  file. A driver version after 7.4.0 (scqo-qblox) or 0.1.0 (scqo-q1asm) is
+  corrected. Those two versions were run both ways, so after that moment the caller
+  has to say which, with `pulse_volts`; nothing is assumed. A flux sweep of
+  scqo-qblox from before it held a standing bias (2026-12-26) is refused.
 - **Several targets that each sweep their own line** sweep them over the same
   values: at the same time on QM (user, 2026-12-12; the programs align all
-  targets), one after another on Qblox, where the other lines stand at idle
-  meanwhile. `SWEEPS_TOGETHER` says which, by the run's `backend`; every line
+  targets), one after another on Qblox (both drivers), where the other lines stand
+  at idle meanwhile. `SWEEPS_TOGETHER` says which, by the run's `backend`; every line
   that moved enters the operating point. A backend that is not listed is refused.
 - **A fringe that may have folded is left out.** A Ramsey frequency is a
   magnitude and is sampled: past 0 or the Nyquist limit it comes back as its
@@ -774,6 +795,25 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
 - several targets that sweep their own flux lines in one run sweep them at the
   same time (user, sec. 9.4).
 
+2026-12-28 (after the first use on hardware, 2X2Q; branch `feature/cz-study`):
+
+- the twin's use so far is where a two-qubit gate sits and whether a suspected
+  cause can explain a measurement. The scripts written that morning became the
+  study `cz_gate`, `locals`, `anchor` and `sample_devices` (sec. 8);
+- a prediction is a parameter for the next run, never a value for SCQO's stores:
+  those take measured values only;
+- the 1.4 between a volt of standing bias and a volt of pulse on 2X2Q was
+  sqrt(2), from the instrument. qblox-scheduler leaves the modulation of a
+  flux sequencer on, and Qblox documents a factor 1/sqrt(2) on the output in that
+  mode ("Baseband sequencer modes"); the standing bias comes from the module's
+  offset DAC, without it. Measured with the bias moved by 8 mV and the apex found
+  with a pulse: 1.42 with the modulation on, 1.004 with it off. Both drivers are
+  corrected (1.007), and the import converts the older runs (sec. 9.4), so M is one
+  number for bias and pulse. On 2X2Q the f01 of q3 at five standing biases is then
+  predicted within 4.1 MHz from an arch taken with pulses, inside the uncertainty
+  of that arch; before, it was 17 to 42 MHz off. Records imported before this hold
+  the volts as asked: a twin of a Qblox chip has to be imported again.
+
 2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
 `fix/twin-calibration`):
 
@@ -782,9 +822,8 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
 - starting points cover the orders of the elements' frequencies (sec. 8);
 - next to d = 0 the covariance is integrated, not linearized (sec. 8);
 - whether several targets sweep together depends on the backend (sec. 9.4);
-- open: on 2X2Q a volt of standing bias moves the flux 1.42 to 1.46 times as
-  much as a volt of pulse, cause unknown. `M` is one number per line, so a
-  twin fitted to pulses is wrong at another idle bias of that chip.
+- on 2X2Q a volt of standing bias moved the flux 1.42 to 1.46 times as much as a
+  volt of pulse (the instrument, see above).
 
 2026-12-13 (step 5):
 

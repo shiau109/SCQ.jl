@@ -282,6 +282,72 @@ using LinearAlgebra
         @test occursin("no record matches", errmsg(() -> run_plan(tw, [merge(st[1], (filter = Dict("observable" => "alpha"),))])))
     end
 
+    # A pair modelled without the resonator that dresses one member (2X2Q, 2026-12-28).
+    @testset "a parameter that serves one stage only" begin
+        r = deepcopy(raw)
+        r["elements"]["q3"] = Dict("type" => "transmon", "Ec" => 0.20, "Ej" => Dict("value" => 12.0, "sigma" => 0.5), "ng" => 0.0)
+        r["elements"]["rx"] = Dict("type" => "resonator", "f" => 5.6)
+        r["couplings"]["q3_rx"] = Dict("type" => "capacitive", "between" => ["q3", "rx"], "g" => 0.05)
+        r["couplings"]["q2_q3"] = Dict("type" => "capacitive", "between" => ["q2", "q3"],
+                                       "g" => Dict("value" => 0.004, "sigma" => 0.002))
+        tw = init_twin(joinpath(mktempdir(), "t"), r)
+        with_r, pair = ModelSpec(q3 = Charge(12, 4), rx = Fock(4)), ModelSpec(q2 = Charge(12, 4), q3 = Charge(12, 4))
+        full = ModelSpec(q2 = Charge(12, 4), q3 = Charge(12, 4), rx = Fock(4))
+        t = truth(device(tw), ((:q3, :Ej), 12.4, :freq), ((:q2_q3, :g), 0.0052, :freq))
+        import_records!(tw, "20260101-a", Dict("cooldown" => "CD1"), [measure(t, :f01, :q3, OpPoint(), with_r, 1e-5)])
+        import_records!(tw, "20260102-b", Dict("cooldown" => "CD1"), [measure(t, :f01, :q3, OpPoint(), full, 1e-5),
+                                                                      measure(t, :zz, [:q2, :q3], OpPoint(), full, 1e-6)])
+        plan(locals) = (p = joinpath(tw.root, "plan.toml"); write(p, """
+            [[stage]]
+            name = "q3 with rx"
+            free = ["q3.Ej"]
+            spec = { q3 = "Charge(12,4)", rx = "Fock(4)" }
+            records = { file = "20260101" }
+            [[stage]]
+            name = "pair"
+            free = ["q3.Ej", "q2_q3.g"]
+            $locals
+            spec = { q2 = "Charge(12,4)", q3 = "Charge(12,4)" }
+            records = { file = ["20260102"] }
+            """); p)
+        out = run_plan(tw, plan("locals = [\"q3.Ej\"]"))
+        own, kept = estimate(out[2].second, "q3.Ej"), estimate(out[1].second, "q3.Ej")
+        @test kept.value ≈ 12.4 rtol = 1e-4
+        @test abs(own.value - kept.value) > 20 * kept.sigma              # it took up the resonator's shift
+        @test own.prior.mean == 12.0 && own.prior.sigma == 0.5           # from the design, not from the first stage
+        @test nominal(out[2].second.device, :q3, :Ej) == kept.value      # and the device keeps the first stage's
+        @test estimate(out[2].second, "q2_q3.g").value ≈ 0.0052 rtol = 0.02
+        @test isempty(shifted_records(out))
+        @test occursin("this model only", sprint(show, MIME"text/plain"(), out[2].second))
+        id = commit!(tw, out)
+        @test nominal(device(tw), :q3, :Ej) == kept.value
+        @test version_info(tw, id)["summary"]["stages"][2]["locals"] == ["q3.Ej"]
+        # without it the pair stage overwrites the qubit, which the plan's own check catches
+        @test occursin("no longer describes", errmsg(() -> commit!(tw, run_plan(tw, plan(""); base = "design"))))
+        @test occursin("not a free parameter", errmsg(() -> run_plan(tw, plan("locals = [\"q2.Ej\"]"); base = "design")))
+        d0 = device(tw; version = "design")
+        @test occursin("every free parameter", errmsg(() -> calibrate(d0, d0, records(tw; observable = :zz);
+            free = ["q2_q3.g"], locals = ["q2_q3.g"], spec = pair)))
+
+        # devices drawn from the version: the spread of each parameter is its sigma, the local one is not drawn
+        ds = sample_devices(tw, id, 4000; seed = 3)
+        sd(v) = (m = sum(v) / length(v); sqrt(sum(abs2, v .- m) / (length(v) - 1)))
+        for (c, n) in ((:q3, :Ej), (:q2_q3, :g))
+            v = [nominal(x, c, n) for x in ds]
+            @test sd(v) ≈ spread(param(device(tw), c, n)) rtol = 0.05
+            @test sum(v) / length(v) ≈ nominal(device(tw), c, n) atol = 0.1 * sd(v)
+        end
+        @test nominal(sample_devices(tw, id, 1; seed = 3)[1], :q3, :Ej) == nominal(ds[1], :q3, :Ej)
+        @test isempty(sample_devices(tw, "design", 0))
+        # correlations: a fit that knows only one combination of two parameters
+        cal = calibrate(tw; free = ["q3.Ej", "q2_q3.g"], spec = full, records = records(tw), base = id)
+        id2 = commit!(tw, cal)
+        ds = sample_devices(tw, id2, 4000)
+        x, y = [nominal(z, :q3, :Ej) for z in ds], [nominal(z, :q2_q3, :g) for z in ds]
+        c = cal.covariance[1, 2] / sqrt(cal.covariance[1, 1] * cal.covariance[2, 2])
+        @test sum((x .- sum(x) / 4000) .* (y .- sum(y) / 4000)) / 3999 / (sd(x) * sd(y)) ≈ c atol = 0.05
+    end
+
     @testset "what calibrate refuses" begin
         recs = [rec(:f01, :q2, 4.9, 1e-3)]
         s = ModelSpec(q2 = Charge(10, 3))

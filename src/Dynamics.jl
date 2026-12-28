@@ -20,13 +20,14 @@ module Dynamics
 
 using LinearAlgebra, SparseArrays
 using QuantumToolbox: Qobj, QobjEvo, sesolve, mesolve
+using ..Params
 using ..Devices
 using ..Controls
 using ..Models
 using ..Observables
 import ..Models: _embed, _charge_eigen, _ej
 
-export Schedule, gate!, step!, modulate!, flux_for, f01_excursion, TimeModel, time_model, evolve, Evolution,
+export Schedule, gate!, step!, modulate!, flux_for, anchor, f01_excursion, TimeModel, time_model, evolve, Evolution,
        number_operators, level_projectors
 
 # ---------------------------------------------------------------------------
@@ -118,6 +119,64 @@ function flux_for(d::Device, op::OpPoint, e::Symbol, f01::Real; ncut::Int = 20)
     phi = (lo + hi) / 2
     candidates = [round(here) + n + s * phi for n in -1:1 for s in (1, -1)]    # 0 <-> +phi when both are as near
     return candidates[argmin(abs.(candidates .- here))]
+end
+
+"""
+    anchor(device, op, spec, f01; by = Dict()) -> (device, changes)
+
+The device moved so that, at `op` and in the model `spec`, each element's dressed
+f01 is the measured one (`f01 = Dict(:q1 => 4.8016)`, GHz). A version is weeks or a
+bias change old and a chip drifts by more than a gate forgives; and a model of a
+pair without its resonators needs the shift they cause.
+
+`by` says which parameter takes it up: `:Ej` (default; the `Ej_max` of a tunable
+transmon) or `:flux_offset`, for an element whose standing flux is what is in
+doubt. The flux solution nearest to the present one is taken.
+
+Nothing is written: this is a device for one question, not a version. `changes`
+lists `(element, parameter, from, to, sigma, missed)`, `missed` being how far off
+the f01 was (GHz) and `sigma` the parameter's own uncertainty.
+"""
+function anchor(d::Device, op::OpPoint, spec::ModelSpec, f01::AbstractDict; by::AbstractDict = Dict{Symbol,Symbol}())
+    bad = setdiff(keys(by), keys(f01))
+    isempty(bad) || throw(ArgumentError("anchor: `by` names $(join(bad, ", ")), which has no f01"))
+    param_of = Dict{Symbol,Symbol}()
+    for e in keys(f01)
+        type, how = element(d, e).type, get(by, e, :Ej)
+        type in ("transmon", "tunable_transmon") || throw(ArgumentError("anchor: $e is a $type"))
+        haskey(spec.reps, e) || throw(ArgumentError("anchor: $e is not in the model"))
+        how in (:Ej, :flux_offset) || throw(ArgumentError("anchor: $e by $how; use :Ej or :flux_offset"))
+        how == :flux_offset && type == "transmon" && throw(ArgumentError("anchor: $e has no flux"))
+        param_of[e] = how == :flux_offset ? how : type == "transmon" ? :Ej : :Ej_max
+    end
+    dev, first_miss = d, nothing
+    for _ in 1:60
+        sp = diagonalize(assemble(dev, op, spec))
+        miss = Dict(e => f - predict(sp, :f01, e) for (e, f) in f01)
+        first_miss === nothing && (first_miss = miss)
+        maximum(abs, values(miss)) < 1e-10 && return dev, [(element = e, parameter = q,
+            from = nominal(d, e, q), to = nominal(dev, e, q), sigma = spread(param(d, e, q)), missed = first_miss[e])
+            for (e, q) in sort!(collect(param_of))]
+        dev = with_params(dev, Dict{Any,Param}(
+            (e, q) => (p = param(dev, e, q); Param(Fixed(_shifted(dev, op, e, q, miss[e])), p.kind; source = "anchor", scope = p.scope))
+            for (e, q) in param_of))
+    end
+    error("anchor did not converge")
+end
+
+"""The value of `q` that moves the bare f01 of `e` by `df`."""
+function _shifted(d, op, e, q, df)
+    pp = resolve(d, op)
+    f(Ej) = (v = _charge_eigen(nominal(d, e, :Ec), Ej, ng(pp, e), 20, 2)[1]; v[2] - v[1])
+    Ej = _ej(d, e, pp)
+    goal = f(Ej) + df
+    q == :flux_offset && return nominal(d, e, q) + flux_for(d, op, e, goal) - flux(pp, e)
+    s = 1.0
+    for _ in 1:20                             # f01 + Ec is close to a square root of Ej: Newton in its square
+        Ec = nominal(d, e, :Ec)
+        s *= ((goal + Ec) / (f(s * Ej) + Ec))^2
+    end
+    return s * nominal(d, e, q)
 end
 
 """

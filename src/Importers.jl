@@ -24,7 +24,7 @@ directory (see `read_names`).
 """
 module Importers
 
-using JSON, HDF5, TOML, SHA
+using JSON, HDF5, TOML, SHA, Dates
 using ..Params
 using ..Devices
 using ..Controls
@@ -360,9 +360,22 @@ const FLUX_AXIS = Dict{String,Symbol}(
 Whether a backend sweeps the own lines of several targets at the same time
 (`true`) or measures the targets one after another, the other lines at idle
 (`false`). Read from the probes of the experiments in `FLUX_AXIS` (scqo-qm:
-one multiplexed batch; scqo-qblox: one sub-schedule per target, in series).
+one multiplexed batch; scqo-qblox and scqo-q1asm: one target after the other).
 """
-const SWEEPS_TOGETHER = Dict{String,Bool}("qm" => true, "qblox" => false)
+const SWEEPS_TOGETHER = Dict{String,Bool}("qm" => true, "qblox" => false, "q1asm" => false)
+
+"""
+The drivers whose flux pulses once left the module 1/sqrt(2) smaller than the run
+says (a modulated sequencer; the standing bias is not modulated): backend =>
+(package, its version when that was corrected). Every later version is corrected.
+The version itself was run both ways, so there the time decides.
+"""
+const PULSES_CORRECTED = Dict{String,Tuple{String,VersionNumber}}(
+    "qblox" => ("scqo-qblox", v"7.4.0"), "q1asm" => ("scqo-q1asm", v"0.1.0"))
+"""UTC: no run started before this had the correction."""
+const FIRST_CORRECTED_RUN = DateTime(2026, 12, 28, 5, 10)
+"""UTC: before this scqo-qblox held no standing bias; the probe played it as a pulse, on its own line only."""
+const QBLOX_HOLDS_BIAS = DateTime(2026, 12, 26, 14, 37)
 
 # ---------------------------------------------------------------------------
 # Reading a run
@@ -481,6 +494,37 @@ function _check_axis(line, experiment, fit, center, idle)
     return nothing
 end
 
+"""UTC of an ISO time with its offset (`2026-12-28T13:11:00.1+08:00`), or `nothing`."""
+function _utc(s)
+    m = match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|([+-])(\d\d):(\d\d))$", s)
+    m === nothing && return nothing
+    m[2] === nothing && return DateTime(m[1])
+    shift = Hour(parse(Int, m[3])) + Minute(parse(Int, m[4]))
+    return m[2] == "+" ? DateTime(m[1]) - shift : DateTime(m[1]) + shift
+end
+
+"""
+Volts at the output per volt of flux pulse as the run states it: 1, or 1/sqrt(2)
+for the runs of `PULSES_CORRECTED` from before the correction. `told` settles the
+runs that neither version nor time can place: `:output` (corrected) or `:asked`.
+"""
+function _pulse_scale(backend, versions, started, told)
+    haskey(PULSES_CORRECTED, backend) || return 1.0
+    package, last_mixed = PULSES_CORRECTED[backend]
+    version = tryparse(VersionNumber, string(get(versions, package, "")))
+    t = _utc(started)
+    (version === nothing || t === nothing) && refuse("the run does not record the version of $package and its time, " *
+        "which say what its flux pulses were")
+    backend == "qblox" && t < QBLOX_HOLDS_BIAS && refuse("$package held no standing bias yet: the lines were not at " *
+        "the idle bias the run records")
+    known = version > last_mixed ? :output : t < FIRST_CORRECTED_RUN ? :asked : nothing
+    known === nothing && told === nothing && refuse("$package $version was run with and without the correction of its flux " *
+        "pulses; say which with pulse_volts = :output (corrected) or :asked (1/sqrt(2) of it left the module)")
+    known !== nothing && told !== nothing && told != known && refuse("pulse_volts = :$told, but this run is " *
+        (known == :output ? "from after" : "from before") * " the correction")
+    return something(known, told) == :output ? 1.0 : 1 / sqrt(2)
+end
+
 """sigma in the canonical unit: the estimator's, else the one the caller assigned."""
 function _sigma(obs, raw, unit, assigned, used)
     kind = OBSERVABLE_KIND[obs]
@@ -508,13 +552,19 @@ function _records(row::Points, data, t, ctx)
     x, y, use = data[row.flux], data[row.value], data[row.use]
     e = row.sigma === nothing ? fill(nothing, length(x)) : data[row.sigma]
     length(x) == length(y) == length(use) == length(e) || refuse("the point arrays differ in length")
+    scale = _pulse_scale(ctx.backend, ctx.versions, ctx.started, ctx.pulse_volts)
+    scale == 1 || (ctx.converted[] = scale)
     kind = OBSERVABLE_KIND[row.observable]
     out = Record[]
     for i in eachindex(x)
         (use[i] == true && _number(x[i]) && _number(y[i])) || continue
         s = _sigma(row.observable, e[i], row.unit, ctx.assigned, ctx.used)
-        # the same excursion on every swept line, each from its own origin
-        swept = Dict{Symbol,Any}(l => (FLUX_AXIS[ctx.experiment] == :absolute ? 0.0 : ctx.idle[l]) + x[i] for l in lines)
+        # the same sweep on every swept line, each from its own origin. An absolute axis on
+        # Qblox is played as a pulse from the idle bias too, so that part is what is scaled.
+        swept = Dict{Symbol,Any}(l => begin
+            pulse = FLUX_AXIS[ctx.experiment] == :absolute ? x[i] - ctx.idle[l] : x[i]
+            scale == 1 && FLUX_AXIS[ctx.experiment] == :absolute ? x[i] : ctx.idle[l] + scale * pulse
+        end for l in lines)
         op = OpPoint(merge(Dict{Symbol,Any}(ctx.idle), swept))
         push!(out, Record(row.observable, target, op, to_canonical(y[i], row.unit, kind), s,
                           ctx.cooldown, Dict{String,Any}()))
@@ -524,17 +574,24 @@ function _records(row::Points, data, t, ctx)
 end
 
 """
-    read_run(tw, dir; sigma = Dict(), names = read_names(tw)) -> RunImport
+    read_run(tw, dir; sigma = Dict(), pulse_volts = nothing, names = read_names(tw)) -> RunImport
 
 Read one SCQO run folder. `sigma` assigns an uncertainty (canonical unit: GHz,
 ns) to observables for which scqat gives none, e.g. `Dict("chi" => 5e-5)`; it
 never replaces a sigma that scqat does give, and is noted in the record file.
 
+Voltages in records are volts at the output. Qblox runs from before 2026-12-28
+played their flux pulses 1/sqrt(2) smaller than they say; these are converted, and
+the record file says so (`pulse_scale`). `pulse_volts` is needed only for a run
+that cannot be placed before or after that correction (see `PULSES_CORRECTED`).
+
 Throws when the run as a whole cannot be placed (another device, no cooldown,
 no idle bias for a flux line); everything smaller is skipped with a reason.
 """
 function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{String,Float64}(),
-                  names::ScqoNames = read_names(tw))
+                  pulse_volts::Union{Symbol,Nothing} = nothing, names::ScqoNames = read_names(tw))
+    pulse_volts in (nothing, :output, :asked) ||
+        throw(ArgumentError("pulse_volts must be :output or :asked, got :$pulse_volts"))
     assigned = Dict{Symbol,Float64}()
     for (k, v) in sigma
         haskey(OBSERVABLE_KIND, Symbol(k)) || throw(ArgumentError("sigma: unknown observable $k"))
@@ -553,12 +610,15 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
     fits = something(get(_required(dir, "result.json"), "fit", nothing), Dict{String,Any}())
     idle = _idle(names, _required(dir, "device_before.json"))
     outcomes = something(get(rec, "outcomes", nothing), Dict{String,Any}())
-    scqat = get(something(get(rec, "versions", nothing), Dict{String,Any}()), "scqat", "unknown")
+    versions = something(get(rec, "versions", nothing), Dict{String,Any}())
+    scqat = get(versions, "scqat", "unknown")
+    started = String(something(get(rec, "started_at", nothing), ""))
 
     skipped = Skipped[]
     found = Dict{String,Vector{Record}}()
     inputs = Dict{String,Vector{Dict{String,Any}}}()
     used = Dict{String,Dict{String,Any}}()
+    scaled = Dict{String,Float64}()
     root = joinpath(dir, "analysis")
     for t in (isdir(root) ? sort!(filter(x -> isdir(joinpath(root, x)), readdir(root))) : String[])
         for file in sort!(filter(endswith("_metadata.json"), readdir(joinpath(root, t))))
@@ -579,7 +639,7 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
                 continue
             end
             ctx = (; names, idle, params, experiment, fit, cooldown = String(cooldown), assigned,
-                   used = get!(used, est, Dict{String,Any}()),
+                   used = get!(used, est, Dict{String,Any}()), versions, started, pulse_volts, converted = Ref(1.0),
                    targets = String.(get(rec, "targets", [t])),
                    backend = something(get(rec, "backend", nothing), "(not recorded)"))
             n = 0
@@ -588,6 +648,7 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
                     rs = _records(row, data, t, ctx)
                     append!(get!(found, est, Record[]), rs)
                     n += length(rs)
+                    ctx.converted[] == 1 || (scaled[est] = ctx.converted[])
                     haskey(data, "left_out") && skip(data["left_out"], row.observable)
                 catch err
                     err isa Refuse || rethrow()
@@ -605,9 +666,10 @@ function read_run(tw::Twin, dir::AbstractString; sigma::AbstractDict = Dict{Stri
     for est in sort!(collect(keys(found)))
         source = Dict{String,Any}(
             "estimator" => est, "run" => run, "experiment" => experiment, "device" => names.device,
-            "cooldown" => String(cooldown), "time" => String(get(rec, "started_at", "")),
+            "cooldown" => String(cooldown), "time" => started,
             "scqat" => String(scqat), "inputs" => inputs[est])
         isempty(used[est]) || (source["assigned_sigma"] = used[est])
+        haskey(scaled, est) && (source["pulse_scale"] = scaled[est])
         push!(files, ("$(run)_$(est)", source, found[est]))
     end
     return RunImport(run, experiment, String(cooldown), files, skipped)
@@ -648,6 +710,8 @@ function Base.show(io::IO, ::MIME"text/plain", imp::RunImport)
         end
         haskey(source, "assigned_sigma") &&
             println(io, "    sigma assigned by you: ", join(sort!(collect(keys(source["assigned_sigma"]))), ", "))
+        haskey(source, "pulse_scale") &&
+            println(io, "    flux pulses converted to volts at the output: x ", round(source["pulse_scale"]; digits = 5))
     end
     isempty(imp.skipped) || println(io, "  skipped:")
     for s in imp.skipped
