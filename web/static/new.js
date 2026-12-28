@@ -22,11 +22,12 @@ export function newPage(main, go, query) {
       [studies, twins, info] = await Promise.all([api("/studies"), api("/twins"), api("/info")]);
       if (stopped) return;
       drawStudies();
+      if (query.get("explored") && sessionStorage.getItem("scq_carry")) box.study.append(h("p", { class: "good", style: "margin: 10px 0 0" }, "The device of your exploration is ready. Pick what to compute with it."));
       if (query.get("simulation")) {
         await start({ simulation: query.get("simulation") });
         s.based = query.get("simulation");
         if (query.get("latest") && s.sample) await getLatest();
-      }
+      } else if (query.get("explored") && sessionStorage.getItem("scq_carry")) s.carry = JSON.parse(sessionStorage.getItem("scq_carry"));
       else if (query.get("study")) await pickStudy(query.get("study"));
     } catch (err) { fill(box.study, h("div", { class: "error" }, err.message)); }
   }
@@ -42,13 +43,26 @@ export function newPage(main, go, query) {
   async function start(q, keep = false) {
     const x = await api("/start?" + new URLSearchParams(q));
     if (stopped) return;
-    const twin = keep && s.device && s.device.kind === "twin" ? { device: s.device, summary: s.full } : null;
+    const twin = s.carry ? { device: { ...s.carry.device, text: s.carry.device.text || "", carried: true }, summary: s.carry.summary } : keep && s.device && s.device.kind === "twin" ? { device: s.device, summary: s.full } : null;
     Object.assign(s, { study: x.study, example: q.example || "", task: x.task, own: { device: x.device, query: q }, device: x.device, full: x.summary, summary: x.summary, links: N.links(x.task, x.summary), moved: false, dropped: [], measured: null,
       based: q.simulation || null, sample: x.sample || null, setup: x.setup || null, names: x.sample ? { simulation: q.simulation } : null });
     if (x.title && !title.value) title.value = x.title;
     if (twin) useDevice(twin.device, twin.summary);
+    if (s.carry) await takeCarry();
     rest.hidden = false;
     drawStudies(); drawDevice(); drawMeasured(); drawTask(); drawSide(); check();
+  }
+
+  /** The device and the biases of an exploration, in the settings of the chosen study. */
+  async function takeCarry() {
+    const c = s.carry, reached = new Set(N.modelled(s.task));
+    if (c.device.kind === "twin") Object.assign(s.device, { text: (await api("/twin?" + new URLSearchParams({ path: c.device.path, version: c.device.version }))).text });
+    if (c.device.names) Object.assign(s, { names: c.device.names, sample: c.sample });
+    const at = T.sections(c.task).find((x) => x.name === "at"), own = T.sections(s.task).some((x) => x.name === "idle" && x.on);
+    for (const e of own || !at ? [] : at.entries) {
+      const l = s.full.controls.find((x) => x.name === e.key);
+      if (l ? l.reach.some((y) => reached.has(y)) : reached.has(e.key)) s.task = T.setKey(s.task, "at", e.key, e.value);
+    }
   }
 
   /** Take another device and put its elements into the settings. */
@@ -74,11 +88,12 @@ export function newPage(main, go, query) {
     const d = s.device, isTwin = d.kind === "twin", fixed = d.kind !== "text";
     const src = h("select", { "aria-label": "device", onchange: async (e) => {
       const v = e.target.value;
+      s.carry = null;
       if (v === "own") await start(s.own.query);
       else await pickTwin(v, twins.find((t) => t.path === v).head);
-    } }, h("option", { value: "own" }, s.own.device.kind === "simulation" ? "from the earlier simulation" : "from the example: " + s.own.device.from.split("/").pop()),
+    } }, s.carry ? h("option", { value: "carry" }, "from the exploration") : null, h("option", { value: "own" }, s.own.device.kind === "simulation" ? "from the earlier simulation" : "from the example: " + s.own.device.from.split("/").pop()),
       twins.map((t) => h("option", { value: t.path, title: t.path, disabled: !!t.error }, t.error ? `${t.path} (cannot be read)` : `twin ${t.chip} (${t.path.split(/[\\/]/).slice(-3).join("/")})`)));
-    src.value = isTwin ? d.path : "own";
+    src.value = s.carry ? "carry" : isTwin ? d.path : "own";
     const t = isTwin ? twins.find((x) => x.path === d.path) : null;
     const version = t ? h("select", { "aria-label": "version", onchange: (e) => pickTwin(d.path, e.target.value) }, t.versions.map((v) => h("option", { value: v.id, title: v.notes }, v.id + (v.created ? ", " + v.created.slice(0, 10) : "") + (v.id === t.head ? " (current)" : "")))) : null;
     if (version) version.value = d.version;

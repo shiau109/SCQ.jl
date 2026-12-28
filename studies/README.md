@@ -10,6 +10,7 @@ julia         studies/<study>/export.jl [<case-dir>]     # writes <case-dir>/out
 
 | study | question | needs |
 |---|---|---|
+| `bias_sweep` | f01, anharmonicity, chi, ZZ or another observable against a flux bias or ng | the elements asked about |
 | `transmon_spectrum` | levels against ng or Ej/Ec, exact and Duffing | a transmon |
 | `qr_coupling` | dressed levels of a transmon and a resonator, and the resonator frequency against photon number | a transmon, a resonator, their coupling |
 | `qq_coupling` | ZZ and exchange shift while one transmon is tuned | two coupled transmons, one tunable |

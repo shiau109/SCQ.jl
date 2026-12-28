@@ -36,6 +36,15 @@ the latest values" starts a new one from it and shows what has changed on the ch
 
 **Comparison**: two simulations of one study side by side, with the settings, parameters and results that differ.
 
+**Twins**: how well a version describes its measurements, one line per quantity, with the ones that do not fit first;
+the parameters with their uncertainty, how each is known and how far it moved from the design; the fits and versions.
+A measurement is compared in the model it was fitted with. It fits within 3 times its error. One that the version was
+not fitted to must also be further off than the version's own uncertainty before it counts as not fitting.
+
+**Explore**: pick a qubit, a pair or a coupler, move biases and parameters, and see f01, anharmonicity, chi or ZZ at
+once, with the measurements drawn in. Nothing changes the twin. "Save as a simulation" keeps what is shown (the study
+`bias_sweep`); "Take this device to a new simulation" starts any other study with the device and the biases as they are.
+
 ## A simulation on disk
 
 One directory below the data directory, never changed after it has ended except for its title and note:
@@ -65,7 +74,7 @@ case. What was not recorded then stays "not recorded".
 
 ## Code
 
-`src/studies.jl` (what can be run), `src/simulations.jl` (the directories), `src/scqo.jl` (measured values), `src/runner.jl` (the queue), `src/server.jl` (HTTP), `worker.jl` (the process that computes), `static/` (the page: plain JavaScript, no build step).
+`src/studies.jl` (what can be run), `src/simulations.jl` (the directories), `src/scqo.jl` (measured values), `src/explore.jl` (the twin and exploration pages), `src/runner.jl` (the queue), `src/server.jl` (HTTP), `worker.jl` (the process that computes), `static/` (the page: plain JavaScript, no build step).
 
 ```powershell
 julia --project=web web/test/runtests.jl cases      # these three can run side by side

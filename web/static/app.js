@@ -4,18 +4,22 @@ import { listPage } from "/static/list.js";
 import { simulationPage } from "/static/simulation.js";
 import { newPage } from "/static/new.js";
 import { comparePage } from "/static/compare.js";
+import { twinPage } from "/static/twin.js";
+import { explorePage } from "/static/explore.js";
+
+const PAGES = { "/": ["list", "Simulations", listPage], "/new": ["new", "New simulation", newPage], "/twins": ["twins", "Twins", twinPage], "/explore": ["explore", "Explore", explorePage], "/compare": ["", "Comparison", comparePage] };
 
 const main = document.getElementById("main");
 let leave = null;
 
 function show() {
   if (leave) leave();
-  const p = location.pathname, m = /^\/simulation\/([^/]+)$/.exec(p);
-  for (const a of document.querySelectorAll("nav a[data-nav]")) a.classList.toggle("here", a.dataset.nav === (p === "/new" ? "new" : p === "/" ? "list" : ""));
-  document.title = p === "/compare" ? "Comparison - SCQ.jl" : p === "/new" ? "New simulation - SCQ.jl" : "Simulations - SCQ.jl";
+  const m = /^\/simulation\/([^/]+)$/.exec(location.pathname), [nav, title, page] = m ? ["", "Simulation"] : PAGES[location.pathname] || PAGES["/"];
+  for (const a of document.querySelectorAll("nav a[data-nav]")) a.classList.toggle("here", a.dataset.nav === nav);
+  document.title = title + " - SCQ.jl";
   fill(main);
   window.scrollTo(0, 0);
-  leave = p === "/compare" ? comparePage(main, new URLSearchParams(location.search)) : p === "/new" ? newPage(main, go, new URLSearchParams(location.search)) : m ? simulationPage(main, go, m[1]) : listPage(main, go);
+  leave = m ? simulationPage(main, go, m[1]) : page(main, go, new URLSearchParams(location.search));
 }
 
 function go(path) { history.pushState({}, "", path); show(); }

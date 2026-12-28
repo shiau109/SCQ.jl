@@ -570,6 +570,18 @@ without its resonators. The result is a device for one question, never a version
 `sample_devices(tw, version, n)` draws devices from the covariances stored with
 the version and its ancestors; the spread of an answer over them is its
 uncertainty. Parameters that were held in the fits are held here too.
+
+**The uncertainty of a frequency** is not the scatter of its value over
+`sample_devices`. An f01 known to kHz with an Ec known to MHz leaves Ec and Ej in a
+narrow bent valley. Draws from the covariance leave it: for CrossV1 q4 their f01
+scatters by 28 MHz where the version knows it to 0.1 MHz. Use `linear_spread`, or
+`anchor` each draw as `cz_gate` does.
+
+**Does a version still describe the chip?** `compare_records(tw, version)` predicts
+every record in the model of the fit it belongs to (with that fit's `locals`) and
+says `fits`, `off`, `unsure` (within the version's own uncertainty), `unfitted` (no
+fit holds these elements) or `none`. Versions list the record files of each fit since
+2026-12-29; for older ones the fit is found from the elements a file measured.
 A typical order:
 
 1. each transmon with its resonator: f01(V), alpha, f_r, chi;
