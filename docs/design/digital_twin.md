@@ -669,14 +669,11 @@ has one).
   pulse on top of the idle bias in `*_flux_pulse`. When the run reports its own
   sweet spot, the import checks the axis against it and refuses on a
   contradiction.
-- **A record's voltage is the voltage at the output.** A flux pulse of the Qblox
-  drivers left the module 1/sqrt(2) smaller than asked until 2026-12-28 13:10
-  (+08:00): their flux sequencers are modulated, the standing bias is not. The
-  import converts the pulses of such runs and writes `pulse_scale` into the record
-  file. A driver version after 7.4.0 (scqo-qblox) or 0.1.0 (scqo-q1asm) is
-  corrected. Those two versions were run both ways, so after that moment the caller
-  has to say which, with `pulse_volts`; nothing is assumed. A flux sweep of
-  scqo-qblox from before it held a standing bias (2026-12-26) is refused.
+- **Voltages are taken as the run states them** (user, 2026-12-28: "whatever it is
+  given, it computes with"). The import corrects no instrument. One case is
+  known: a flux pulse of the Qblox drivers left the module at 1/sqrt(2) of the volts
+  stated until the correction released in SCQO 7.5.0, while the standing bias was
+  right. Such a run has to be converted before it is used, or `M` means two things.
 - **Several targets that each sweep their own line** sweep them over the same
   values: at the same time on QM (user, 2026-12-12; the programs align all
   targets), one after another on Qblox (both drivers), where the other lines stand
@@ -807,12 +804,11 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
   flux sequencer on, and Qblox documents a factor 1/sqrt(2) on the output in that
   mode ("Baseband sequencer modes"); the standing bias comes from the module's
   offset DAC, without it. Measured with the bias moved by 8 mV and the apex found
-  with a pulse: 1.42 with the modulation on, 1.004 with it off. Both drivers are
-  corrected (1.007), and the import converts the older runs (sec. 9.4), so M is one
-  number for bias and pulse. On 2X2Q the f01 of q3 at five standing biases is then
-  predicted within 4.1 MHz from an arch taken with pulses, inside the uncertainty
-  of that arch; before, it was 17 to 42 MHz off. Records imported before this hold
-  the volts as asked: a twin of a Qblox chip has to be imported again.
+  with a pulse: 1.42 with the modulation on, 1.004 with it off. The drivers were
+  corrected the same day (1.007). The import converts nothing (sec. 9.4). With the
+  pulses of the older runs multiplied by 1/sqrt(2) beforehand, the f01 of q3 at five
+  standing biases is predicted within 4.1 MHz from an arch taken with pulses; with
+  the volts as stated it was 17 to 42 MHz off.
 
 2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
 `fix/twin-calibration`):

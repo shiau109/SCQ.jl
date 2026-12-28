@@ -44,12 +44,13 @@ member's own phase, which a virtual Z takes back), `gate_kept_*` (a single excit
 
 - decoherence, and every element that is not in `[model]`;
 - the delay between the two lines and their distortion: the pulses arrive as asked;
-- anything that makes a volt of pulse differ from a volt of standing bias. Amplitudes are volts at the
-  output, as the runs are imported (`docs/design/digital_twin.md`, sec. 9.4).
+- anything that makes a volt of pulse differ from a volt of standing bias. Amplitudes are in the volts of
+  the runs the twin was fitted to (`docs/design/digital_twin.md`, sec. 9.4).
 
 ## Checked against
 
-2X2Q, 2026-12-28. The gates had been tuned on the chip; the twin had not seen them.
+2X2Q, 2026-12-28, in volts at the output (the older Qblox runs converted before the fit). The gates had been
+tuned on the chip; the twin had not seen them.
 
 | pair | study, with edges (V) | uncertainty (mV) | tuned on the chip (V) |
 |---|---|---|---|
