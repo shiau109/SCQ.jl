@@ -36,7 +36,8 @@ end
             c = W.check(request(s, n), String[], mktempdir())
             @test c["ok"] || (s, n, c["error"])
         end
-        for s in values(W.STUDIES), m in s.measured                  # each names a section some example has
+        for s in values(W.STUDIES), m in s.measured
+            m == "anchor" && continue                                # every study has it; the others name a section some example has
             @test any(haskey(TOML.parsefile(f), m) for (_, f) in W.examples(s.name))
         end
     end
@@ -84,6 +85,59 @@ end
         @test content_hash.(sample_devices(c.twin, "v0002", 3)) == content_hash.(sample_devices(tw, "v0002", 3))
         @test sort(readdir(joinpath(dir, "device"))) == ["HEAD", "design.toml", "versions"]
         @test startswith(read(joinpath(dir, "task.toml"), String), "# Levels of the transmon against Ej/Ec.\n[twin]\n")
+    end
+    @testset "[anchor] works in every study: the check shows the device moved onto it" begin
+        r = request("transmon_spectrum")
+        r = changed(r, "[sweep]" => "[anchor]\nq1 = 5.0\n\n[sweep]")
+        c = W.check(r, String[], mktempdir())
+        @test c["ok"]
+        @test isapprox(only(e for e in c["device"]["elements"] if e["name"] == "q1")["f01"], 5.0; atol = 1e-6)
+    end
+    @testset "stored values become settings only where the chip stands now" begin
+        d = device(open_twin(joinpath(W.DEVICES_DIR, "pair_with_coupler")))
+        names = ScqoNames("chip", Dict("qa" => :q1, "qb" => :q2), Dict{String,Symbol}(), Dict("qa_qb" => :c),
+                          Dict(:q1_z => ["z1", "qa"], :q2_z => ["z2", "qb"], :c_z => ["zc"]))
+        here = Dict("z1" => 0.1, "z2" => -0.2, "zc" => 0.05)
+        source(at, time; status = "run") = Dict{String,Any}("status" => status, "run_id" => "r$time", "timestamp" => "2026-12-28T$time:00", "idle_flux" => at)
+        value(entity, field, v, s) = Dict{String,Any}("entity" => entity, "field" => field, "value" => v, "source" => s)
+        x(vs...) = Dict{String,Any}("idle_flux" => Dict{String,Any}(k => Dict{String,Any}("value" => v, "from" => "store") for (k, v) in here), "values" => collect(vs))
+        task = Dict{String,Any}("model" => Dict("q1" => "", "q2" => "", "c" => ""), "at" => Dict("q1_z" => 0.0), "anchor" => Dict("q1" => Dict("f01" => 5.18, "by" => "flux_offset")))
+        rows(vs...; task = task, study = "cz_gate") = Dict((r["section"], r["key"]) => r for r in W.measured_settings(x(vs...), names, d, task, study))
+        moved(k, v) = merge(here, Dict(k => v))
+
+        r = rows(value("qa", "f_01_hz", 5.1e9, source(here, "08")), value("qb", "f_01_hz", 4.6e9, source(here, "08")))
+        @test (r["at", "q1_z"]["now"], r["at", "q1_z"]["new"], r["at", "c_z"]["new"], r["at", "c_z"]["now"]) == (0.0, 0.1, 0.05, nothing)
+        @test (r["anchor", "q1"]["now"], r["anchor", "q1"]["new"], r["anchor", "q1"]["use"]) == (5.18, 5.1, "yes")
+        @test !haskey(r, ("anchor", "c"))                                  # SCQO has no frequency of the coupler
+
+        # the qubit's own line has moved since: tens of MHz off, and the drive frequency that followed it is taken
+        old = value("qa", "f_01_hz", 5.3e9, source(moved("z1", 0.02), "09"))
+        a = rows(old)["anchor", "q1"]
+        @test a["use"] == "no" && occursin("q1_z stood at 0.02 V, now 0.1 V", a["note"])
+        a = rows(old, value("xy1.qa", "drive_freq_hz", 5.11e9, source(here, "07")))["anchor", "q1"]
+        @test (a["new"], a["use"], a["field"]) == (5.11, "yes", "drive_freq_hz") && occursin("q1_z", only(a["others"])["note"])
+        # another line has moved: the person decides
+        a = rows(value("qa", "f_01_hz", 5.1e9, source(moved("zc", 0.0), "09")))["anchor", "q1"]
+        @test a["use"] == "ask" && occursin("c_z", a["note"])
+        # the newest that applies; what no run set, or whose run is not known, does not
+        a = rows(value("qa", "f_01_hz", 5.1e9, source(here, "07")), value("xy1.qa", "drive_freq_hz", 5.12e9, source(here, "08")))["anchor", "q1"]
+        @test a["new"] == 5.12
+        @test rows(value("xy1.qa", "drive_freq_hz", 5.12e9, source(nothing, "08"; status = "manual")))["anchor", "q1"]["use"] == "no"
+        @test rows(value("qa", "f_01_hz", 5.1e9, source(nothing, "08")))["anchor", "q1"]["use"] == "no"
+        @test rows(value("qa", "f_01_hz", 5.1e9, source(Dict("z1" => 0.1, "z2" => -0.2), "08")))["anchor", "q1"]["use"] == "ask"    # c_z not known then
+
+        # mist also takes the readout resonator, by the same rule
+        p = device(open_twin(joinpath(W.DEVICES_DIR, "paper_q1")))
+        plain = ScqoNames("chip", Dict("qa" => :q1), Dict("qa" => :r1), Dict{String,Symbol}(), Dict{Symbol,Vector{String}}())
+        m = Dict((r["section"], r["key"]) => r for r in W.measured_settings(Dict("idle_flux" => Dict(), "values" => [value("qa_res", "f_dress0_hz", 4.912314931e9, source(here, "08")),
+                value("qa_res", "chi_hz", 73.6e3, source(here, "08")), value("qa_res", "kappa_tot_hz", 1.2e6, source(nothing, "08"; status = "manual")), value("qa", "f_01_hz", 4.7e9, source(here, "08"))]),
+            plain, p, TOML.parse(W.example("mist", "example").task), "mist"))
+        @test m["field", "f_r"]["new"] == 4.912314931 && m["field", "chi"]["new"] == 7.36e-5 && m["field", "chi"]["now"] == 7.36e-5
+        @test m["field", "kappa"]["use"] == "no" && m["anchor", "q1"]["new"] == 4.7
+
+        # an element whose flux the task sets itself keeps it
+        r = rows(value("qa", "f_01_hz", 5.1e9, source(here, "08")); task = merge(task, Dict("idle" => Dict("q1" => 5.0))), study = "transfer")
+        @test r["at", "q1_z"]["use"] == "no" && r["anchor", "q1"]["use"] == "no" && r["at", "q2_z"]["use"] == "yes"
     end
     @testset "importing a case from the command line" begin
         src, data, tw = mktempdir(), mktempdir(), calibrated_twin()
@@ -144,6 +198,82 @@ function leftover(data)
     write(joinpath(d, "task.toml"), "[model]\n")
     W.write_record(d, Dict("id" => "old", "study" => "mist", "status" => "running", "created" => "2026-01-01T00:00:00", "title" => "", "note" => "",
                            "device" => Dict("chip" => "", "source" => "typed", "version" => "design")))
+end
+
+"""A viewer of SCQO that knows one sample, `chip`, with one setup; `answers` maps an address to what it says."""
+function with_scqo(f, answers)
+    port, probe = HTTP.Sockets.listenany(HTTP.Sockets.localhost, 26000 + getpid() % 3000)
+    close(probe)
+    http = HTTP.serve!(HTTP.Sockets.localhost, Int(port); verbose = -1) do req
+        haskey(answers, req.target) ? HTTP.Response(200, JSON.json(answers[req.target])) : HTTP.Response(404, JSON.json(Dict("detail" => "no such setup")))
+    end
+    try
+        f("http://127.0.0.1:$port/")
+    finally
+        close(http)
+    end
+end
+
+"server" in PARTS && @testset "measured values from SCQO" begin
+    at = Dict("z1" => 0.1, "z2" => -0.2, "zc" => 0.05)
+    stored = Dict("schema" => 1, "device" => "chip", "cooldown" => "cd2", "setup" => "main", "read_at" => "2026-12-28T20:00:00+08:00",
+        "idle_flux" => Dict(k => Dict("value" => v, "from" => "store") for (k, v) in at),
+        "values" => [Dict("entity" => q, "field" => "f_01_hz", "value" => f, "unit" => "Hz", "source" => Dict("status" => "run", "run_id" => "r-$q", "timestamp" => "2026-12-28T08", "idle_flux" => at)) for (q, f) in (("qa", 5.1e9), ("qb", 4.6e9))])
+    setup(c, active, last) = Dict("cooldown" => c, "setup" => "main", "backend" => "qm", "active" => active, "latest_run" => nothing, "latest_run_at" => last)
+    answers = Dict("/device/chip/setups.json" => Dict("schema" => 1, "device" => "chip", "setups" => [setup("cd1", false, "2026-12-29"), setup("cd2", true, "2026-12-28")]),
+        "/setup/chip/cd2/main/values.json" => stored, "/setup/chip/cd3/main/values.json" => merge(stored, Dict("schema" => 2)))
+    with_scqo(answers) do scqo
+        dir = joinpath(mktempdir(), "twin")
+        tw = init_twin(dir, TOML.parsefile(joinpath(W.DEVICES_DIR, "pair_with_coupler", "design.toml")))
+        write(joinpath(dir, "scqo.toml"), "device = \"chip\"\n[elements]\nqa = \"q1\"\nqb = \"q2\"\n[flux_lines]\nq1_z = [\"z1\"]\nq2_z = [\"z2\"]\nc_z = [\"zc\"]\n")
+        data = mktempdir()
+        cfg = Config(; data, twins = [tw.root], scqo = Dict("lab" => scqo, "gone" => "http://127.0.0.1:9"))
+        answer = W.handler(cfg, W.Runner(data, 1))
+        ask(p, b = nothing) = (reply = answer(HTTP.Request(b === nothing ? "GET" : "POST", p, ["Host" => "localhost", "Content-Type" => "application/json"], b === nothing ? "" : JSON.json(b)));
+                               (reply.status, JSON.parse(String(reply.body); dicttype = Dict{String,Any})))
+        @test ask("/api/twins")[2][1]["scqo"] == "chip"
+        x = ask("/api/setups?sample=chip")[2]
+        @test [(s["cooldown"], s["source"]) for s in x["setups"]] == [("cd2", "lab"), ("cd1", "lab")]           # the active cooldown first
+        @test occursin("gone", only(x["errors"]))
+        base = merge(request("cz_gate"), Dict("device" => Dict("kind" => "twin", "path" => tw.root, "version" => "design"), "names" => Dict("twin" => tw.root)))
+        from(c) = Dict("source" => "lab", "cooldown" => c, "setup" => "main")
+        code, m = ask("/api/measured", merge(base, Dict("from" => from("cd2"))))
+        @test code == 200 && Dict((r["section"], r["key"]) => r["new"] for r in m["rows"]) ==
+              Dict(("at", "q1_z") => 0.1, ("at", "q2_z") => -0.2, ("at", "c_z") => 0.05, ("anchor", "q1") => 5.1, ("anchor", "q2") => 4.6)
+        for (c, why) in (("cd9", "no such setup"), ("cd3", "form 2"))
+            code, e = ask("/api/measured", merge(base, Dict("from" => from(c))))
+            @test code == 400 && occursin(why, e["error"])
+        end
+        # what was used, and the whole answer, stay with the simulation; a later one can ask again from it
+        code, r = ask("/api/simulations", merge(base, Dict("measured" => merge(m, Dict("used" => m["rows"])))))
+        @test code == 200
+        rec = W.read_record(joinpath(data, r["id"]))["measured"]
+        @test (rec["source"], rec["cooldown"], rec["read_at"], length(rec["used"])) == ("lab", "cd2", "2026-12-28T20:00:00+08:00", 5)
+        @test JSON.parsefile(joinpath(data, r["id"], "measured.json"))["values"][1]["value"] == 5.1e9
+        s = ask("/api/start?simulation=$(r["id"])")[2]
+        @test s["sample"] == "chip" && s["setup"] == from("cd2")
+        again = merge(request("cz_gate"), Dict("task" => s["task"], "device" => Dict{String,Any}("kind" => "text", "text" => s["device"]["text"], "from" => ""), "names" => Dict("simulation" => r["id"]), "from" => from("cd2")))
+        @test ask("/api/measured", again)[1] == 200
+        again["device"]["names"], again["based_on"] = again["names"], r["id"]
+        id = ask("/api/simulations", again)[2]["id"]
+        @test ask("/api/simulations/$id")[2]["names"]
+        rm(joinpath(data, id, "device", "scqo.toml"))                       # one from before the names were copied
+        @test !ask("/api/simulations/$id")[2]["names"]                      # it was typed in: nothing says which chip it is
+        write(joinpath(data, id, "device", "scqo.toml"), "device = \"chip\"\n")
+        rm(joinpath(data, r["id"], "device", "scqo.toml"))
+        @test ask("/api/simulations/$(r["id"])")[2]["names"]                # its twin still says it
+        kept = merge(base, Dict("device" => Dict("kind" => "simulation", "id" => r["id"])))
+        @test isfile(joinpath(data, ask("/api/simulations", kept)[2]["id"], "device", "scqo.toml"))
+        q1 = only(e for e in ask("/api/simulations/$(r["id"])")[2]["device"]["elements"] if e["name"] == "q1")
+        c = open_case(joinpath(data, r["id"]); sections = ("gate", "search", "map"))
+        f01(d) = only(e for e in W.summary(d, c.op)["elements"] if e["name"] == "q1")["f01"]
+        @test q1["f01"] == f01(c.device) && abs(q1["f01"] - f01(device(c.twin))) > 1e-3        # moved onto its [anchor]
+        @test isfile(joinpath(data, id, "device", "scqo.toml")) && W.read_record(joinpath(data, id))["based_on"] == r["id"]
+        @test ask("/api/measured", merge(again, Dict("names" => Dict("twin" => FIXTURE))))[1] == 400               # only twins of this server
+    end
+    f = joinpath(mktempdir(), "c.toml")
+    write(f, "[scqo]\nlab = \"127.0.0.1:8080\"\n")
+    @test_throws "must be an address" read_config(f)
 end
 
 "server" in PARTS && @testset "server" begin with_site(; before = leftover) do s

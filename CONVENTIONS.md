@@ -14,7 +14,7 @@ studies/<study>/
   example/       a small case that runs in seconds (example_<x>/ when there are several)
   README.md      what it answers, its task sections, its output
   study.toml     how the web page names it: module, title, question, needs; and `measured`, the
-                 task sections that hold values measured on the device of the task
+                 task sections besides [anchor] that hold values measured on the device of the task
 ```
 
 A study parses no device. It opens a twin, states a model and an operating point, and calls
@@ -31,7 +31,7 @@ an existing study.
 ## A case
 
 A case is a directory with a `task.toml`; results go to `output/` beside it. Keep real cases outside
-this repository. The first three sections are the same in every study:
+this repository. The first four sections are the same in every study:
 
 ```toml
 [twin]
@@ -45,7 +45,13 @@ r4 = "Fock(6)"
 [at]                     # optional; the operating point
 q4_z = 0.012             # a flux line (V)
 q4   = { ng = 0.25 }     # or an element directly: flux (Phi0), ng
+
+[anchor]                 # optional; the f01 measured at [at] (GHz), in the model above
+q4 = 4.6123              # moves Ej_max; or { f01 = 4.6123, by = "flux_offset" }
 ```
+
+`open_case` gives the study the device already moved onto `[anchor]`. The results still name the version of the
+twin, which has not changed; the `task.toml` beside them says where it was moved.
 
 The study adds its own sections and reads them with `section` / `table_array`, which reject unknown
 keys. A sweep axis is a number, a list, or `{ min, max, length }` (`axis`). Write the version into a

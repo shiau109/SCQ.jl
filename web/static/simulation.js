@@ -3,7 +3,7 @@ import { h, fill, api, seconds, bytes, when, since, badge, origin, elementTable,
 import { modelled } from "/static/names.js";
 
 export function simulationPage(main, go, id) {
-  let timer = null, stopped = false, was = null, studies = {};
+  let timer = null, stopped = false, was = null, studies = {}, scqo = false, named = false, same = [];
   const head = h("div"), body = h("div");
   fill(main, head, body);
   fill(body, h("p", { class: "muted" }, "Loading..."));
@@ -23,6 +23,7 @@ export function simulationPage(main, go, id) {
       h("span", { class: "grow" }),
       live ? h("button", { class: "danger", onclick: act("cancel", load) }, "Cancel") : null,
       h("a", { class: "button", href: "/new?simulation=" + id }, "Start a new one from this"),
+      named && scqo ? h("a", { class: "button", href: `/new?simulation=${id}&latest=1` }, "Again with the latest values") : null,
       h("button", { onclick: edit }, "Rename or add a note"),
       live ? null : h("button", { class: "danger", onclick: () => { if (confirm("Remove this simulation from the list? Its files move to the folder \"deleted\" of the data directory.")) act("remove", () => go("/"))(); } }, "Remove")),
       h("div", { class: "muted" }, r.title ? study : ""), r.note ? h("p", { style: "margin: 6px 0; white-space: pre-wrap; max-width: 80ch" }, r.note) : null);
@@ -36,6 +37,14 @@ export function simulationPage(main, go, id) {
       ["Took", r.seconds !== undefined ? seconds(r.seconds) : r.status === "running" ? seconds(since(r.started)) : r.status === "queued" ? "" : none],
       ["SCQ.jl", c.scq ? `${c.scq}, commit ${c.commit}${c.modified ? " with changes that are not committed" : ""}` : r.status === "queued" ? "" : none],
       ["Computed on", c.host ? `${c.host}, ${c.threads} threads, Julia ${c.julia}` : r.status === "queued" ? "" : none]];
+    if (r.based_on) rows.splice(2, 0, ["Started from", [h("a", { href: "/simulation/" + r.based_on }, "an earlier simulation"), ", ", h("a", { href: `/compare?a=${r.based_on}&b=${id}` }, "compare")]]);
+    const m = r.measured;
+    if (m) rows.splice(2, 0, ["Measured values", h("details", {}, h("summary", {}, `${m.used.length} from ${m.source}`, h("span", { class: "muted" }, `, ${m.device} ${m.cooldown} ${m.setup}, read ${when(m.read_at)}`)),
+      h("table", {}, h("tbody", {}, m.used.map((u) => h("tr", {}, h("td", {}, h("span", { class: "muted" }, u.section + " "), u.key), h("td", { class: "num right" }, `${shortNumber(u.new, 9)} ${u.unit}`),
+        h("td", {}, u.run ? h("a", { href: `${m.url.replace(/\/$/, "")}/run/${u.run}`, target: "_blank", title: u.run }, "run") : ""))))))]);
+    const others = same.filter((x) => x.id !== id);
+    if (r.status === "done" && others.length) rows.push(["Compare with", h("select", { "aria-label": "compare with", onchange: (e) => e.target.value && go(`/compare?a=${e.target.value}&b=${id}`) }, h("option", { value: "" }, "another one..."),
+      others.map((x) => h("option", { value: x.id }, `${x.title || x.device.chip}, ${when(x.created)}`)))]);
     return h("section", {}, h("h2", {}, "How it was computed"), h("dl", { class: "facts" }, rows.map(([a, b]) => [h("dt", {}, a), h("dd", {}, b)])));
   }
 
@@ -68,6 +77,9 @@ export function simulationPage(main, go, id) {
     try {
       const d = await api("/simulations/" + id), r = d.record;
       if (stopped) return;
+      named = !!d.names;
+      if (!same.length) same = (await api("/simulations")).filter((x) => x.study === r.study && x.status === "done");
+      if (stopped) return;
       document.title = (r.title || (studies[r.study] || {}).title || r.study) + " - SCQ.jl";
       const live = r.status === "running" || r.status === "queued", state = JSON.stringify([r, d.log.length]);
       if (state !== was) {
@@ -82,6 +94,6 @@ export function simulationPage(main, go, id) {
       if (!stopped) fill(body, h("div", { class: "error" }, err.message));
     }
   }
-  api("/studies").then((s) => { studies = Object.fromEntries(s.map((x) => [x.name, x])); }).finally(load);
+  Promise.all([api("/studies"), api("/info")]).then(([s, i]) => { studies = Object.fromEntries(s.map((x) => [x.name, x])); scqo = i.scqo.length > 0; }).finally(load);
   return () => { stopped = true; clearTimeout(timer); };
 }

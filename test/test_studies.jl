@@ -41,6 +41,16 @@ using HDF5, LinearAlgebra
         r = result(QRCoupling.run_case(copy_case("qr_coupling", "example", "Fock(30)" => "Fock(10)", "photons   = 5" => "photons   = 2")))
         @test r["resonator_step"][1, 1] ≈ 4.912314931 atol = 1e-7                      # the paper's dressed frequency
     end
+    @testset "[anchor] in any study" begin
+        text = "[pair]" => "[anchor]\nq1 = 4.8\n\n[pair]"
+        c = QRCoupling.read_case(copy_case("qr_coupling", "example", "Fock(30)" => "Fock(6)", text)).c
+        @test predict(c.device, :f01, :q1, c.op, c.spec) ≈ 4.8 atol = 1e-9
+        @test only(c.moved).parameter == :Ej && c.version == "design" && isempty(QRCoupling.read_case(copy_case("qr_coupling", "example")).c.moved)
+        # the results name the version, which the anchor has not changed
+        @test case_provenance(c).twin_hash == content_hash(device(c.twin))
+        @test_throws "unknown key(s) q7" QRCoupling.read_case(copy_case("qr_coupling", "example", "[pair]" => "[anchor]\nq7 = 4.8\n\n[pair]"))
+        @test_throws "expected a frequency" QRCoupling.read_case(copy_case("qr_coupling", "example", "[pair]" => "[anchor]\nq1 = \"4.8\"\n\n[pair]"))
+    end
     @testset "qq_coupling" begin
         r = result(QQCoupling.run_case(copy_case("qq_coupling", "example", "min = 3.2, max = 4.4, length = 61" => "min = 4.3, max = 4.4, length = 2")))
         @test r["zz"] ≈ r["zz_perturbative"] rtol = 0.1
@@ -64,7 +74,9 @@ using HDF5, LinearAlgebra
         dir = copy_case("cz_gate", "example")
         r = result(CZGate.run_case(dir))
         k = CZGate.read_case(dir)
-        dev = first(CZGate.anchored(k, k.c.device))
+        dev = k.c.device
+        @test [predict(dev, :f01, e, k.op, k.spec) for e in (:q1, :q2)] ≈ [5.18, 4.67] atol = 1e-9      # its [anchor]
+        @test length(k.c.moved) == 2 && content_hash(first(anchored(k.c, device(k.c.twin)))) == content_hash(dev)
         @test r["gate_on_edge"] == 0 && r["gate_kept"] > 0.99 && abs(abs(r["gate_phase"]) - pi) < 0.05
         # the edges take coupling time away, so the coupler goes further than for the square pulse
         @test abs(r["gate"][2]) > abs(r["square"][2])

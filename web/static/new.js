@@ -7,22 +7,26 @@ import * as N from "/static/names.js";
 const UNITS = { Ec: "GHz", Ej: "GHz", Ej_max: "GHz", f: "GHz", g: "GHz", kappa_int: "GHz", kappa_ext: "GHz", rabi_per_amp: "GHz", T1: "ns", Tphi: "ns", flux_offset: "Phi0" };
 
 export function newPage(main, go, query) {
-  let studies = [], twins = [], stopped = false, timer = null, asked = 0;
-  const s = { study: null, example: "", task: "", device: null, own: null, summary: null, links: {}, check: null, moved: false };
+  let studies = [], twins = [], info = { scqo: [] }, stopped = false, timer = null, asked = 0;
+  const s = { study: null, example: "", task: "", device: null, own: null, summary: null, links: {}, check: null, moved: false, dropped: [], names: null, sample: null, measured: null, based: null };
   const view = { device: "form", task: "form" };
-  const box = { study: h("div", { class: "body" }), device: h("div"), task: h("div"), side: h("div", { class: "side" }) };
+  const box = { study: h("div", { class: "body" }), device: h("div"), measured: h("div"), task: h("div"), side: h("div", { class: "side" }) };
   const title = h("input", { placeholder: "what this one is for" }), note = h("textarea", { rows: 2 }), by = h("input", { value: localStorage.getItem("scq_by") || "" });
   const verdict = h("div"), levels = h("div"), run = h("button", { class: "primary go", disabled: true, onclick: submit }, "Run");
-  const rest = h("div", { hidden: true }, box.device, box.task);
+  const rest = h("div", { hidden: true }, box.device, box.measured, box.task);
   fill(main, h("h1", {}, "New simulation"), h("div", { class: "columns" }, h("div", {}, h("section", { class: "step" }, h("header", {}, h("h2", {}, "1. What to compute")), box.study), rest), box.side));
 
   // ---- start ----
   async function init() {
     try {
-      [studies, twins] = await Promise.all([api("/studies"), api("/twins")]);
+      [studies, twins, info] = await Promise.all([api("/studies"), api("/twins"), api("/info")]);
       if (stopped) return;
       drawStudies();
-      if (query.get("simulation")) await start({ simulation: query.get("simulation") });
+      if (query.get("simulation")) {
+        await start({ simulation: query.get("simulation") });
+        s.based = query.get("simulation");
+        if (query.get("latest") && s.sample) await getLatest();
+      }
       else if (query.get("study")) await pickStudy(query.get("study"));
     } catch (err) { fill(box.study, h("div", { class: "error" }, err.message)); }
   }
@@ -39,11 +43,12 @@ export function newPage(main, go, query) {
     const x = await api("/start?" + new URLSearchParams(q));
     if (stopped) return;
     const twin = keep && s.device && s.device.kind === "twin" ? { device: s.device, summary: s.full } : null;
-    Object.assign(s, { study: x.study, example: q.example || "", task: x.task, own: { device: x.device, query: q }, device: x.device, full: x.summary, summary: x.summary, links: N.links(x.task, x.summary), moved: false });
+    Object.assign(s, { study: x.study, example: q.example || "", task: x.task, own: { device: x.device, query: q }, device: x.device, full: x.summary, summary: x.summary, links: N.links(x.task, x.summary), moved: false, dropped: [], measured: null,
+      based: q.simulation || null, sample: x.sample || null, setup: x.setup || null, names: x.sample ? { simulation: q.simulation } : null });
     if (x.title && !title.value) title.value = x.title;
     if (twin) useDevice(twin.device, twin.summary);
     rest.hidden = false;
-    drawStudies(); drawDevice(); drawTask(); drawSide(); check();
+    drawStudies(); drawDevice(); drawMeasured(); drawTask(); drawSide(); check();
   }
 
   /** Take another device and put its elements into the settings. */
@@ -51,13 +56,16 @@ export function newPage(main, go, query) {
     const names = N.modelled(s.task), known = names.every((n) => s.full.elements.some((e) => e.name === n));
     const map = known ? N.match(names, s.full, summary) : null;
     if (map) { const r = N.substitute(s.task, s.links, map, summary); s.task = r.text; s.links = r.links; }
-    // a value measured on the old device says nothing about the new one
-    s.dropped = [];
-    for (const name of meta().measured) {
+    // a value measured on another chip says nothing about this one
+    const same = known && summary.chip === s.full.chip;
+    if (!same) s.dropped = [];
+    for (const name of same ? [] : meta().measured) {
       const p = T.sections(s.task).find((x) => x.name === name && x.on);
       if (p) { s.task = T.setSectionOn(s.task, p.line, false); s.dropped.push(name); }
     }
-    Object.assign(s, { device, full: summary, summary, moved: true });
+    const t = twins.find((x) => x.path === device.path);
+    Object.assign(s, { device, full: summary, summary, moved: s.moved || !same, sample: t && t.scqo || null, names: t && t.scqo ? { twin: t.path } : null });
+    if (!same) s.measured = null;
   }
 
   // ---- 2. device ----
@@ -77,6 +85,8 @@ export function newPage(main, go, query) {
     const body = h("div", { class: "body" });
     fill(box.device, h("section", { class: "step" }, h("header", {}, h("h2", {}, "2. Device"), src, version, h("span", { class: "grow" }), toggle("device", drawDevice)), body));
     if (!twins.length) body.append(h("p", { class: "muted", style: "margin-top: 0" }, "To compute with the parameters of a real chip, list its twin in the configuration of this server."));
+    const old = d.kind === "simulation" ? twins.find((x) => x.path === d.from.from && d.from.source === "twin" && x.head !== d.from.version) : null;
+    if (old) body.append(h("p", { class: "warning", style: "margin-top: 0" }, `That simulation used ${d.from.version} of its twin, which is now at ${old.head}. `, h("button", { class: "link", onclick: () => pickTwin(old.path, old.head) }, "Use " + old.head)));
     if (fixed) body.append(h("p", { style: "margin-top: 0" }, h("span", { class: "muted" }, isTwin ? "These values are used as they are, with their uncertainties. " : "Unchanged from the earlier simulation. "),
       h("button", { class: "link", onclick: () => { s.device = { kind: "text", text: d.text, from: isTwin ? `${d.path} ${d.version}` : "simulation " + d.id }; drawDevice(); check(); } }, "Change values")));
     else if (d.from) body.append(h("p", { class: "muted", style: "margin-top: 0" }, "Starts from " + d.from + ". Change any value."));
@@ -90,18 +100,77 @@ export function newPage(main, go, query) {
       redraw();
     } catch (err) { alert(err.message); drawDevice(); }
   }
-  const redraw = () => { drawDevice(); drawTask(); check(); };
+  const redraw = () => { drawDevice(); drawMeasured(); drawTask(); check(); };
 
-  // ---- 3. settings ----
+  // ---- 3. measured values ----
+  let setups = null, offer = null;
+  const wanted = () => s.sample && info.scqo.length > 0;
+  function drawMeasured() {
+    offer = null;
+    if (!wanted()) { setups = null; return fill(box.measured); }
+    const line = h("div", { class: "bar", style: "margin: 0" }, h("span", { class: "muted" }, "Looking for " + s.sample + "..."));
+    fill(box.measured, h("section", { class: "step" }, h("header", {}, h("h2", {}, "3. Measured values"), h("span", { class: "muted" }, "optional")), h("div", { class: "body" }, line, h("div", { id: "offer" }))));
+    const sample = s.sample;
+    setups = api("/setups?" + new URLSearchParams({ sample })).then((x) => {
+      if (stopped || s.sample !== sample) return null;
+      if (!x.setups.length) { fill(line, h("span", { class: "muted" }, x.errors.join(". ") || "SCQO has no setup of " + sample + ".")); return null; }
+      const pick = h("select", { "aria-label": "setup" }, x.setups.map((y, i) => h("option", { value: i }, `${y.source}: ${sample}, ${y.cooldown}${y.active ? "" : " (ended)"}, ${y.setup}${y.latest_run_at ? ", last run " + y.latest_run_at.slice(0, 16).replace("T", " ") : ", no runs"}`)));
+      // the setup of the simulation this starts from, else the one taken last time, else the first: the last one that ran
+      const last = s.setup || JSON.parse(localStorage.getItem("scq_setup " + sample) || "null");
+      const at = last ? x.setups.findIndex((y) => ["source", "cooldown", "setup"].every((k) => y[k] === last[k])) : -1;
+      pick.value = Math.max(0, at);
+      fill(line, pick, h("button", { onclick: getLatest }, "Get the latest values"), x.errors.length ? h("span", { class: "muted" }, x.errors.join(". ")) : null);
+      return { list: x.setups, pick };
+    }, (err) => { fill(line, h("span", { class: "muted" }, err.message)); return null; });
+  }
+  async function getLatest() {
+    const into = document.getElementById("offer"), x = await setups;
+    if (!x || !into) return;
+    fill(into, h("p", { class: "muted" }, "Reading..."));
+    const from = x.list[x.pick.value];
+    localStorage.setItem("scq_setup " + s.sample, JSON.stringify({ source: from.source, cooldown: from.cooldown, setup: from.setup }));
+    try { offer = await api("/measured", { ...request(), names: s.names, from }); } catch (err) { return fill(into, h("div", { class: "error", style: "margin-top: 8px" }, err.message)); }
+    if (!stopped) drawOffer(into);
+  }
+  const show = (v, unit) => v === null || v === undefined ? "" : typeof v !== "number" ? String(v) : unit === "V" ? v.toFixed(5) : v.toFixed(6);
+  const step = (r) => typeof r.now !== "number" || r.new === null ? "" : r.now === r.new ? "same" : ((d) => (d > 0 ? "+" : "") + (r.unit === "V" ? (1e3 * d).toFixed(2) + " mV" : (1e3 * d).toFixed(3) + " MHz"))(r.new - r.now);
+  function drawOffer(into) {
+    const run = (id) => id ? h("a", { href: `${offer.url.replace(/\/$/, "")}/run/${id}`, target: "_blank", title: id }, id.slice(4, 6) + "-" + id.slice(6, 8) + " " + id.slice(9, 11) + ":" + id.slice(11, 13)) : null;
+    const already = offer.rows.filter((r) => r.use === "yes" && r.now === r.new);
+    const rows = offer.rows.filter((r) => !already.includes(r)).map((r) => ({ r, tick: h("input", { type: "checkbox", checked: r.use === "yes", disabled: r.use === "no" || r.new === null, "aria-label": r.section + " " + r.key, onchange: count }) }));
+    const go = h("button", { class: "primary", onclick: () => {
+      const used = rows.filter((x) => x.tick.checked).map((x) => x.r);
+      for (const r of used) s.task = T.setKey(s.task, r.section, r.key, String(r.new));
+      s.measured = { source: offer.source, url: offer.url, values: offer.values, used: [...already, ...used] };
+      s.dropped = s.dropped.filter((n) => !used.some((r) => r.section === n));
+      fill(into, h("p", { class: "good", style: "margin: 8px 0 0" }, `${used.length} value${used.length === 1 ? "" : "s"} put into the settings, read ${offer.values.read_at.slice(0, 16).replace("T", " ")}.`));
+      drawTask(); check();
+    } });
+    function count() { const n = rows.filter((x) => x.tick.checked).length; go.textContent = n ? `Put ${n} value${n === 1 ? "" : "s"} into the settings` : "Nothing to change"; go.disabled = !n; }
+    const same = already.length ? h("p", { class: "muted" }, `Already as measured: ${already.map((r) => r.key).join(", ")}.`) : null;
+    if (!rows.length) {
+      s.measured = { source: offer.source, url: offer.url, values: offer.values, used: already };
+      return fill(into, h("p", { class: "good", style: "margin: 8px 0 0" }, already.length ? "The settings already have the latest values." : "SCQO has nothing for these settings."), same);
+    }
+    fill(into, h("table", { style: "margin: 8px 0" }, h("thead", {}, h("tr", {}, ["", "setting", "now", "measured", "change", "run", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, rows.map(({ r, tick }) => h("tr", {}, h("td", {}, tick), h("td", {}, h("span", { class: "muted" }, r.section + " "), r.key), h("td", { class: "num" }, show(r.now, r.unit)),
+        h("td", { class: "num" }, show(r.new, r.unit), r.new === null ? "" : " " + r.unit), h("td", { class: "num" }, step(r)), h("td", { class: "num" }, run(r.run)),
+        h("td", { class: "muted" }, r.note, (r.others || []).map((o) => h("div", {}, `Not used: ${o.field} ${(o.value * 1e-9).toFixed(6)}. ${o.note}`))))))),
+      same, h("p", { class: "muted" }, "Only values that a run measured with every flux line where it stands now are used; the newest one counts."), go);
+    count();
+  }
+
+  // ---- 4. settings ----
   function drawTask() {
     const ex = meta().examples, body = h("div", { class: "body" });
     const pick = ex.length > 1 || !s.example ? h("select", { "aria-label": "start from", onchange: (e) => e.target.value && start({ study: s.study, example: e.target.value }, true) },
       s.example ? null : h("option", { value: "" }, "from the earlier simulation"), ex.map((x) => h("option", { value: x.name, title: x.about }, "from " + x.name))) : null;
     if (pick) pick.value = s.example;
-    fill(box.task, h("section", { class: "step" }, h("header", {}, h("h2", {}, "3. Settings"), pick, h("span", { class: "grow" }), toggle("task", drawTask)), body));
+    fill(box.task, h("section", { class: "step" }, h("header", {}, h("h2", {}, (wanted() ? "4" : "3") + ". Settings"), pick, h("span", { class: "grow" }), toggle("task", drawTask)), body));
     const about = (ex.find((x) => x.name === s.example) || {}).about;
     if (about) body.append(h("p", { class: "muted", style: "margin-top: 0" }, about));
-    if (s.moved) body.append(h("p", { class: "warning", style: "margin-top: 0" }, "The elements were fitted to the device you chose, but the numbers are still those of the example: check bias, frequencies and ranges." +
+    if (s.moved) body.append(h("p", { class: "warning", style: "margin-top: 0" }, (s.measured ? "Bias and frequency are the measured ones where you took them; everything else is still from the example: check the ranges." :
+      "The elements were fitted to the device you chose, but the numbers are still those of the example: check bias, frequencies and ranges.") +
       (s.dropped.length ? ` Switched off, because it holds values measured on the other device: ${s.dropped.join(", ")}.` : "")));
     const chosen = N.modelled(s.task);
     body.append(h("div", { class: "group" }, h("div", { class: "name" }, "Elements"), h("div", { class: "elements" }, chosen.map((n) => {
@@ -173,7 +242,7 @@ export function newPage(main, go, query) {
   // ---- check and run ----
   const request = () => {
     const d = s.device;
-    return { study: s.study, task: s.task, device: d.kind === "text" ? { kind: "text", text: d.text, from: d.from } : d.kind === "twin" ? { kind: "twin", path: d.path, version: d.version } : { kind: "simulation", id: d.id } };
+    return { study: s.study, task: s.task, device: d.kind === "text" ? { kind: "text", text: d.text, from: d.from, names: s.names || {} } : d.kind === "twin" ? { kind: "twin", path: d.path, version: d.version } : { kind: "simulation", id: d.id } };
   };
   function check() {
     clearTimeout(timer);
@@ -198,7 +267,7 @@ export function newPage(main, go, query) {
   async function submit() {
     run.disabled = true;
     localStorage.setItem("scq_by", by.value.trim());
-    try { go("/simulation/" + (await api("/simulations", { ...request(), title: title.value, note: note.value, by: by.value })).id); }
+    try { go("/simulation/" + (await api("/simulations", { ...request(), title: title.value, note: note.value, by: by.value, measured: s.measured, based_on: s.based })).id); }
     catch (err) { fill(verdict, h("div", { class: "error" }, err.message)); run.disabled = false; }
   }
 
