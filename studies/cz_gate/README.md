@@ -44,7 +44,7 @@ member's own phase, which a virtual Z takes back), `gate_kept_*` (a single excit
 
 - decoherence, and every element that is not in `[model]`;
 - the delay between the two lines and their distortion: the pulses arrive as asked;
-- a different flux per volt for a standing bias and for a pulse. On 2X2Q the two differ by 1.4
+- a different flux per volt for a standing bias and for a pulse. On Qblox the two differ by sqrt(2)
   (`docs/design/digital_twin.md`, sec. 13). Anchoring an element `by = "flux_offset"` puts its standing flux
   right, and then the pulse coefficient alone is used.
 

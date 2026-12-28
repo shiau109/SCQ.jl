@@ -793,7 +793,17 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
   cause can explain a measurement. The scripts written that morning became the
   study `cz_gate`, `locals`, `anchor` and `sample_devices` (sec. 8);
 - a prediction is a parameter for the next run, never a value for SCQO's stores:
-  those take measured values only.
+  those take measured values only;
+- the 1.4 between a volt of standing bias and a volt of pulse on 2X2Q is most
+  likely sqrt(2), from the instrument. qblox-scheduler leaves the modulation of a
+  flux sequencer on, and Qblox documents a factor 1/sqrt(2) on the output in that
+  mode ("Baseband sequencer modes"); the standing bias comes from the module's
+  offset DAC, without it. Test with nothing to adjust: q3 fitted to its arch with
+  the pulses divided by sqrt(2), then predicted at five standing biases it had
+  not seen: off by 5.4 MHz at most, inside the uncertainty of that fit, against 17 to
+  42 MHz without the factor. Not yet seen on an oscilloscope or by switching the
+  modulation off. Until the driver or the importer takes it into account, M of a
+  Qblox chip is Phi0 per volt of PULSE AS ASKED, and only that.
 
 2026-12-28 (first test on a whole chip, 2X2Q, on Qblox; branch
 `fix/twin-calibration`):
@@ -804,7 +814,7 @@ two such hashes, so that a new pulse does not invalidate its Floquet basis.
 - next to d = 0 the covariance is integrated, not linearized (sec. 8);
 - whether several targets sweep together depends on the backend (sec. 9.4);
 - open: on 2X2Q a volt of standing bias moves the flux 1.42 to 1.46 times as
-  much as a volt of pulse, cause unknown. `M` is one number per line, so a
+  much as a volt of pulse (cause: see above). `M` is one number per line, so a
   twin fitted to pulses is wrong at another idle bias of that chip.
 
 2026-12-13 (step 5):
