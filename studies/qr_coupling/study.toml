@@ -1,0 +1,4 @@
+module   = "QRCoupling"
+title    = "Qubit and resonator"
+question = "Dressed levels, and the resonator frequency against photon number"
+needs    = "a transmon, a resonator, their coupling"

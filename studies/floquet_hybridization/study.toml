@@ -1,0 +1,4 @@
+module   = "FloquetHybridization"
+title    = "Driven transmon (Floquet)"
+question = "Quasienergies under a drive, and how strongly 0 and 1 hybridize"
+needs    = "a transmon"

@@ -1,0 +1,5 @@
+module   = "CZGate"
+title    = "CZ gate"
+question = "Where a flux-activated CZ sits, its uncertainty, and the amplitudes to start tuning from"
+needs    = "two tunable transmons, a tunable coupler, their flux lines"
+measured = ["anchor"]        # sections with values measured on the device of the task

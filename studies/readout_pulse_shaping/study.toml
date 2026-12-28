@@ -1,0 +1,4 @@
+module   = "ReadoutPulse"
+title    = "Readout pulse"
+question = "The resonator field under a shaped pulse, for the qubit in 0 and 1"
+needs    = "a transmon, a resonator with kappa, a drive line"

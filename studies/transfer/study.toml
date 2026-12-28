@@ -1,0 +1,4 @@
+module   = "Transfer"
+title    = "Excitation transfer"
+question = "Where an excitation goes while couplings are switched, qubits are tuned, or a flux is modulated"
+needs    = "any network; what moves must be a tunable transmon"

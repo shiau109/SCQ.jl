@@ -1,0 +1,4 @@
+module   = "TransmonSpectrum"
+title    = "Transmon levels"
+question = "Levels against ng or Ej/Ec, exact and Duffing"
+needs    = "a transmon"

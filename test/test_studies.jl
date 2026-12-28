@@ -26,7 +26,7 @@ using HDF5, LinearAlgebra
             isdir(d) && @test open_twin(d) isa Twin
         end
         for (dir, _, files) in walkdir(joinpath(ROOT, "studies")), f in files
-            endswith(f, ".toml") || continue
+            endswith(f, ".toml") && f != "study.toml" || continue
             t = TOML.parsefile(joinpath(dir, f))
             @test parse_spec(t["model"]) isa ModelSpec
         end

@@ -202,11 +202,8 @@ function read_case(dir)
     c = open_case(dir; sections = ("anchor", "gate", "search", "map", "spread"))
     g = section(c, "gate"; required = ("moving", "other", "coupler", "length", "edge"),
                 optional = ("moving_line", "coupler_line", "two_in"))
-    moving, other, coupler = Symbol(g["moving"]), Symbol(g["other"]), Symbol(g["coupler"])
+    moving, other, coupler = (task_element(c, g[k], "[gate] $k") for k in ("moving", "other", "coupler"))
     allunique((moving, other, coupler)) || throw(ArgumentError("[gate] moving, other and coupler must differ"))
-    for e in (moving, other, coupler)
-        haskey(c.spec.reps, e) || throw(ArgumentError("[gate] $e is not in [model]"))
-    end
     two = Symbol(get(g, "two_in", g["moving"]))
     two in (moving, other) || throw(ArgumentError("[gate] two_in must be $moving or $other"))
     0 <= 2 * g["edge"] <= g["length"] || throw(ArgumentError("[gate] two edges of $(g["edge"]) ns do not fit in $(g["length"]) ns"))

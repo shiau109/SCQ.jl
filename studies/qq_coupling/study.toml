@@ -1,0 +1,4 @@
+module   = "QQCoupling"
+title    = "Two coupled qubits"
+question = "ZZ and exchange shift while one transmon is tuned"
+needs    = "two coupled transmons, one tunable"

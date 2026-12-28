@@ -5,10 +5,15 @@ module QRCoupling
 
 using SCQ
 
-function run_case(dir)
+function read_case(dir)
     c = open_case(dir; sections = ("pair",))
     p = section(c, "pair"; required = ("qubit", "resonator"), optional = ("photons",))
-    q, r, N = Symbol(p["qubit"]), Symbol(p["resonator"]), Int(get(p, "photons", 3))
+    q, r = task_element(c, p["qubit"], "[pair] qubit"), task_element(c, p["resonator"], "[pair] resonator")
+    return (; c, q, r, N = Int(get(p, "photons", 3)))
+end
+
+function run_case(dir)
+    (; c, q, r, N) = read_case(dir)
     sp = diagonalize(assemble(c.device, c.op, c.spec))
     nq = length(sp.sys.locals[q])
     # NaN where the level has no name (near an avoided crossing)

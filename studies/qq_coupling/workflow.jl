@@ -5,14 +5,20 @@ module QQCoupling
 
 using SCQ
 
-function run_case(dir)
+function read_case(dir)
     c = open_case(dir; sections = ("sweep",))
     sw = section(c, "sweep"; required = ("pair", "tune"), optional = ("f01", "flux"))
-    a, b = Symbol.(sw["pair"])
-    e = Symbol(sw["tune"])
+    length(sw["pair"]) == 2 || throw(ArgumentError("[sweep] pair takes two elements"))
+    a, b = (task_element(c, x, "[sweep] pair") for x in sw["pair"])
+    e = task_element(c, sw["tune"], "[sweep] tune")
     haskey(sw, "f01") != haskey(sw, "flux") || throw(ArgumentError("[sweep]: give f01 or flux"))
     phi = haskey(sw, "flux") ? axis(sw["flux"], "[sweep] flux") :
           [flux_for(c.device, c.op, e, f) for f in axis(sw["f01"], "[sweep] f01")]
+    return (; c, a, b, e, phi)
+end
+
+function run_case(dir)
+    (; c, a, b, e, phi) = read_case(dir)
     n = length(phi)
     cols = Dict(k => fill(NaN, n) for k in ("f01_a", "f01_b", "g01", "zz", "zz_perturbative", "shift_a"))
     for (i, x) in enumerate(phi)

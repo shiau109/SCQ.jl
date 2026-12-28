@@ -15,6 +15,7 @@ exchanges files with the Python repos and never calls them.
 | `src/` | the package, one module per file; `src/SCQ.jl` shows the dependency order. `using SCQ` exports all of it |
 | `studies/` | questions put to a twin; see `CONVENTIONS.md` and `studies/README.md` |
 | `devices/` | example twins for the bundled study cases |
+| `web/` | the web page that runs studies and keeps their results: a package of its own (`web/README.md`) |
 | `test/` | `Pkg.test()`, about 5 minutes; `reference.jl` holds independent formulas |
 | `docs/` | `design/digital_twin.md` (the design), `getting-started.md` (how to run things) |
 | `tmp/` | old scratch files. Ignore: do not read, change or cite them |
@@ -52,4 +53,4 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 julia -t auto studies/mist/run.jl <case-dir>
 ```
 
-`dev/repl.jl` keeps a warm session. Adding a dependency: `julia --project=. -e 'using Pkg; Pkg.add("X")'`.
+Tests of the web page are separate; `web/README.md` has the commands. `dev/repl.jl` keeps a warm session. Adding a dependency: `julia --project=. -e 'using Pkg; Pkg.add("X")'`.
