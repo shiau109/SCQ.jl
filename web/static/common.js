@@ -48,7 +48,7 @@ export const shortNumber = (x, digits = 6) => (typeof x === "number" ? String(Nu
 /** What the elements are at the operating point: those in `names`, or all when there are few. */
 export function elementTable(summary, names) {
   const shown = summary.elements.length <= 6 ? summary.elements : summary.elements.filter((e) => names.includes(e.name));
-  return h("div", {}, h("div", { class: "muted", style: "margin-bottom: 4px" }, "Each element by itself, before any [anchor]."), h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "element"), h("th", {}, "type"), h("th", { class: "right" }, "f01 or f (GHz)"), h("th", { class: "right" }, "anharm. (MHz)"))),
+  return h("div", {}, h("div", { class: "muted", style: "margin-bottom: 4px" }, "Each element by itself; its couplings shift it a little."), h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "element"), h("th", {}, "type"), h("th", { class: "right" }, "f01 or f (GHz)"), h("th", { class: "right" }, "anharm. (MHz)"))),
     h("tbody", {}, shown.map((e) => h("tr", { title: e.unknown || "" }, h("td", {}, e.name), h("td", { class: "muted" }, e.type.replace("_", " ")),
       e.unknown ? h("td", { colspan: 2, class: "muted" }, "unknown: " + e.unknown) :
         [h("td", { class: "right num" }, (e.f01 ?? e.f).toFixed(4)), h("td", { class: "right num" }, e.alpha === undefined ? "" : (1e3 * e.alpha).toFixed(1))])))));

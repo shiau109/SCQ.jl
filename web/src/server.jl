@@ -6,14 +6,16 @@ const TYPES = Dict(".html" => "text/html; charset=utf-8", ".js" => "text/javascr
                    ".json" => "application/json; charset=utf-8")
 
 """
-    Config(; data, twins = [], host = "127.0.0.1", port = 8150, threads = half the cores)
+    Config(; data, twins = [], scqo = Dict(), host = "127.0.0.1", port = 8150, threads = half the cores)
 
-`data`: where simulations are kept. `twins`: twin directories the page offers. The page has no login:
+`data`: where simulations are kept. `twins`: twin directories the page offers. `scqo`: viewers of SCQO to
+read measured values from, `name => address`. The page has no login:
 anyone who reaches `host:port` can start and remove simulations.
 """
 Base.@kwdef struct Config
     data::String = joinpath(homedir(), "scq_simulations")
     twins::Vector{String} = String[]
+    scqo::Dict{String,String} = Dict{String,String}()
     host::String = "127.0.0.1"
     port::Int = 8150
     threads::Int = max(1, div(Sys.CPU_THREADS, 2))
@@ -25,6 +27,9 @@ function read_config(path)
     full(p) = (q = expanduser(p); isabspath(q) ? q : normpath(joinpath(dirname(abspath(path)), q)))
     haskey(t, "data") && (t["data"] = full(t["data"]))
     haskey(t, "twins") && (t["twins"] = full.(t["twins"]))
+    for (k, v) in get(t, "scqo", Dict())
+        v isa AbstractString && occursin(r"^https?://[^/]+", v) || throw(ArgumentError("$path: scqo.$k must be an address such as http://127.0.0.1:8080"))
+    end
     return Config(; (Symbol(k) => v for (k, v) in t)...)
 end
 
@@ -86,11 +91,14 @@ function _studies(data)
             for s in sort!(collect(values(STUDIES)); by = s -> (rank(s), s.name))]
 end
 
+"""The name of a twin's chip in SCQO, or `nothing`."""
+_sample(dir) = isfile(joinpath(dir, "scqo.toml")) ? get(TOML.parsefile(joinpath(dir, "scqo.toml")), "device", nothing) : nothing
+
 function _twins(paths)
     return map(paths) do p
         try
             tw = open_twin(p)
-            Dict("path" => p, "chip" => device(tw).chip, "head" => head(tw),
+            Dict("path" => p, "chip" => device(tw).chip, "head" => head(tw), "scqo" => _sample(p),
                  "versions" => [[Dict("id" => "design", "created" => "", "notes" => "design values")];
                                 [Dict("id" => v, "created" => get(version_info(tw, v), "created", ""), "notes" => get(version_info(tw, v), "notes", "")) for v in versions(tw)]])
         catch err
@@ -100,12 +108,15 @@ function _twins(paths)
 end
 
 """Where a new simulation starts: a bundled example, or an earlier simulation with its device."""
-function _start(q, data)
+function _start(q, data, twins)
     if haskey(q, "simulation")
         dir = simulation_dir(data, q["simulation"])
         r = read_record(dir)
         d = device(open_twin(joinpath(dir, DEVICE)); version = r["device"]["version"])
-        return Dict("study" => r["study"], "task" => without_twin(read(joinpath(dir, "task.toml"), String)), "title" => r["title"],
+        named = names_directory(data, q["simulation"], twins)
+        used = get(r, "measured", nothing)               # the setup it took its measured values from, to be offered first
+        return Dict("sample" => named === nothing ? nothing : _sample(named),
+                    "setup" => used === nothing ? nothing : Dict(k => used[k] for k in ("source", "cooldown", "setup")), "study" => r["study"], "task" => without_twin(read(joinpath(dir, "task.toml"), String)), "title" => r["title"],
                     "device" => Dict("kind" => "simulation", "id" => q["simulation"], "text" => device_text(d), "from" => r["device"]), "summary" => summary(d))
     end
     x = example(q["study"], q["example"])
@@ -120,6 +131,23 @@ function _twin_device(q, twins)
     return Dict("text" => device_text(d), "summary" => summary(d))
 end
 
+"""
+Which settings the latest values of a chip would change. `names` says whose names to use (a twin or a
+simulation), `from` which setup of which SCQO; the whole answer goes back, to be kept with the simulation.
+"""
+function _measured(req, cfg)
+    names = request_names(req["names"], cfg.twins, cfg.data)
+    f = req["from"]
+    x = scqo_values(cfg.scqo, f["source"], names.device, f["cooldown"], f["setup"])
+    d = mktempdir() do dir
+        write_device(dir, req["device"], cfg.twins, cfg.data)
+        t = open_twin(joinpath(dir, DEVICE))
+        device(t)
+    end
+    return Dict("url" => cfg.scqo[f["source"]], "source" => f["source"], "values" => x,
+                "rows" => measured_settings(x, names, d, TOML.parse(String(req["task"])), req["study"]))
+end
+
 function _submit(req, cfg, runner)
     study(req["study"])
     c = check(req, cfg.twins, cfg.data)
@@ -127,9 +155,18 @@ function _submit(req, cfg, runner)
     id, dir = new_directory(cfg.data, req["study"])
     try
         entry = write_case(dir, req, cfg.twins, cfg.data)
-        write_record(dir, Dict{String,Any}("schema" => SCHEMA, "id" => id, "study" => req["study"],
+        extra = Dict{String,Any}()
+        if get(req, "measured", nothing) !== nothing
+            m = req["measured"]
+            _write(joinpath(dir, MEASURED), JSON.json(m["values"], 1))
+            extra["measured"] = Dict{String,Any}("source" => m["source"], "url" => m["url"], "used" => m["used"],
+                (k => m["values"][k] for k in ("device", "cooldown", "setup", "read_at"))...)
+        end
+        based = get(req, "based_on", nothing)
+        based === nothing || (simulation_dir(cfg.data, based); extra["based_on"] = based)
+        write_record(dir, merge(extra, Dict{String,Any}("schema" => SCHEMA, "id" => id, "study" => req["study"],
             "title" => strip(get(req, "title", "")), "note" => strip(get(req, "note", "")), "by" => strip(get(req, "by", "")),
-            "via" => "web", "created" => _stamp(), "status" => "queued", "device" => entry))
+            "via" => "web", "created" => _stamp(), "status" => "queued", "device" => entry)))
     catch
         rm(dir; recursive = true)                    # made a moment ago, never listed
         rethrow()
@@ -185,7 +222,7 @@ function handler(cfg::Config, runner::Runner)
     data, stamp = cfg.data, code_stamp()
     r = HTTP.Router(_ -> throw(NotFound("no such page")))
     page = _ -> _file(joinpath(STATIC, "index.html"))
-    for p in ("/", "/new", "/simulation/{id}")
+    for p in ("/", "/new", "/compare", "/simulation/{id}")
         HTTP.register!(r, "GET", p, page)
     end
     HTTP.register!(r, "GET", "/static/{name}", req -> begin
@@ -196,15 +233,17 @@ function handler(cfg::Config, runner::Runner)
     HTTP.register!(r, "GET", "/files/**", req -> _simulation_file(data, req))
     id(req) = HTTP.getparams(req)["id"]
     HTTP.register!(r, "GET", "/api/info", _ -> _json(Dict("version" => string(pkgversion(SCQ)), "data" => abspath(data), "host" => gethostname(),
-                                                         "threads" => cfg.threads, "changed" => code_stamp() != stamp)))
+                                                         "threads" => cfg.threads, "scqo" => sort!(collect(keys(cfg.scqo))), "changed" => code_stamp() != stamp)))
+    HTTP.register!(r, "GET", "/api/setups", req -> _json(scqo_setups(cfg.scqo, _query(req)["sample"])))
+    HTTP.register!(r, "POST", "/api/measured", req -> _json(_measured(_body(req), cfg)))
     HTTP.register!(r, "GET", "/api/studies", _ -> _json(_studies(data)))
     HTTP.register!(r, "GET", "/api/twins", _ -> _json(_twins(cfg.twins)))
     HTTP.register!(r, "GET", "/api/twin", req -> _json(_twin_device(_query(req), cfg.twins)))
-    HTTP.register!(r, "GET", "/api/start", req -> _json(_start(_query(req), data)))
+    HTTP.register!(r, "GET", "/api/start", req -> _json(_start(_query(req), data, cfg.twins)))
     HTTP.register!(r, "POST", "/api/check", req -> _json(check(_body(req), cfg.twins, data)))
     HTTP.register!(r, "GET", "/api/simulations", _ -> _json(_list(data, runner)))
     HTTP.register!(r, "POST", "/api/simulations", req -> _json(Dict("id" => _submit(_body(req), cfg, runner))))
-    HTTP.register!(r, "GET", "/api/simulations/{id}", req -> _json(details(data, id(req))))
+    HTTP.register!(r, "GET", "/api/simulations/{id}", req -> _json(details(data, id(req); cfg.twins)))
     HTTP.register!(r, "POST", "/api/simulations/{id}/cancel", req -> _json(Dict("cancelled" => cancel!(runner, id(req)))))
     HTTP.register!(r, "POST", "/api/simulations/{id}/remove", req -> (_remove(data, id(req)); _json(Dict("ok" => true))))
     HTTP.register!(r, "POST", "/api/simulations/{id}/annotate", req -> (_annotate(runner, data, id(req), _body(req)); _json(Dict("ok" => true))))

@@ -3,6 +3,7 @@ import { fill, api, h } from "/static/common.js";
 import { listPage } from "/static/list.js";
 import { simulationPage } from "/static/simulation.js";
 import { newPage } from "/static/new.js";
+import { comparePage } from "/static/compare.js";
 
 const main = document.getElementById("main");
 let leave = null;
@@ -11,10 +12,10 @@ function show() {
   if (leave) leave();
   const p = location.pathname, m = /^\/simulation\/([^/]+)$/.exec(p);
   for (const a of document.querySelectorAll("nav a[data-nav]")) a.classList.toggle("here", a.dataset.nav === (p === "/new" ? "new" : p === "/" ? "list" : ""));
-  document.title = p === "/new" ? "New simulation - SCQ.jl" : "Simulations - SCQ.jl";
+  document.title = p === "/compare" ? "Comparison - SCQ.jl" : p === "/new" ? "New simulation - SCQ.jl" : "Simulations - SCQ.jl";
   fill(main);
   window.scrollTo(0, 0);
-  leave = p === "/new" ? newPage(main, go, new URLSearchParams(location.search)) : m ? simulationPage(main, go, m[1]) : listPage(main, go);
+  leave = p === "/compare" ? comparePage(main, new URLSearchParams(location.search)) : p === "/new" ? newPage(main, go, new URLSearchParams(location.search)) : m ? simulationPage(main, go, m[1]) : listPage(main, go);
 }
 
 function go(path) { history.pushState({}, "", path); show(); }

@@ -16,7 +16,7 @@ main { padding: 16px 18px 40px; max-width: 1320px; }
 h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 8px; }
 a { color: var(--blue); }
 .muted { color: var(--soft); font-size: 12.5px; }
-.num { font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; } td.num { white-space: nowrap; }
 
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
@@ -59,7 +59,7 @@ td .title { font-weight: 600; } td .title a { text-decoration: none; }
 .stack > * + * { margin-top: 18px; }
 .figure { border: 1px solid var(--line); border-radius: 4px; max-width: 100%; display: block; }
 dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
-dl.facts dt { color: var(--soft); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+dl.facts dt { color: var(--soft); } dl.facts dd { margin: 0; overflow-wrap: anywhere; min-width: 0; } dl.facts select { width: 100%; }
 details > summary { cursor: pointer; font-weight: 600; padding: 3px 0; }
 details > summary .muted { font-weight: 400; }
 details > div, details > pre { margin-top: 6px; }
@@ -95,3 +95,7 @@ details > div, details > pre { margin-top: 6px; }
   .side { position: static; max-height: none; }
   .field { grid-template-columns: 1fr; padding: 5px 0; }
 }
+
+/* comparison */
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 700px) { .pair { grid-template-columns: minmax(0, 1fr); } }

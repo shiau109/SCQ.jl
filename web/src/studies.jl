@@ -23,7 +23,7 @@ for s in _study_names()
     t = SCQ.check_keys(TOML.parsefile(joinpath(STUDIES_DIR, s, "study.toml")), "$s/study.toml";
                        required = ("module", "title", "question", "needs"), optional = ("measured",))
     nameof(m) == Symbol(t["module"]) || error("$s/workflow.jl defines $(nameof(m)), study.toml says $(t["module"])")
-    STUDIES[s] = Study(s, t["title"], t["question"], t["needs"], get(t, "measured", String[]), m)
+    STUDIES[s] = Study(s, t["title"], t["question"], t["needs"], ["anchor"; get(t, "measured", String[])], m)
 end
 
 function study(name)
@@ -159,15 +159,17 @@ function physical_ng_known(d, op, e)
     return p !== nothing && hasnominal(p)
 end
 
+"""The element a control line belongs to: the one it moves most, or drives."""
+_main(l) = l isa SCQ.Devices.FluxLine ? argmax(e -> abs(hasnominal(l.M[e]) ? nominal(l.M[e]) : 0.0), sort!(collect(keys(l.M)))) : l.target
+
 """The names of a device and what its elements are at `op`."""
 function summary(d::Device, op::OpPoint = OpPoint())
     reach(l) = l isa SCQ.Devices.FluxLine ? sort!(string.(collect(keys(l.M)))) : [string(l.target)]
-    main(l) = l isa SCQ.Devices.FluxLine ? string(argmax(e -> abs(hasnominal(l.M[e]) ? nominal(l.M[e]) : 0.0), sort!(collect(keys(l.M))))) : string(l.target)
     return Dict{String,Any}(
         "chip" => d.chip,
         "elements" => [_element_summary(d, op, e) for e in element_names(d)],
         "couplings" => [Dict("name" => string(n), "between" => string.(collect(d.couplings[n].between))) for n in coupling_names(d)],
-        "controls" => [Dict("name" => string(n), "reach" => reach(d.controls[n]), "element" => main(d.controls[n]),
+        "controls" => [Dict("name" => string(n), "reach" => reach(d.controls[n]), "element" => string(_main(d.controls[n])),
                             "type" => d.controls[n] isa SCQ.Devices.FluxLine ? "flux_line" : "drive_line") for n in control_names(d)])
 end
 

@@ -22,11 +22,19 @@ minute longer, because the code is compiled; the ones after it do not.
 - With another device, its elements are fitted into the settings by type and coupling, and their flux lines and
   couplings follow. The numbers are not converted. Sections with values measured on the old device
   (`[anchor]`, `[field]`) are switched off.
+- **Measured values** (when the configuration names an SCQO viewer and the twin has a `scqo.toml`): the present
+  standing biases and frequencies of the chip, beside what the settings have now. Tick what to take. A stored
+  frequency is offered only when a run measured it with every flux line where it stands now; of several, the
+  newest. One that only another element's line has left behind can be ticked on purpose. They go into `[at]`,
+  `[anchor]` and, for `mist`, `[field]`. Nothing is written to SCQO.
 - The form changes values in the text of `task.toml` and `design.toml`; the text can be edited directly.
 - The settings are read by the study itself before Run is possible, so a wrong key or name shows at once. What only
   shows while computing (no crossing in the search window) still fails later, with its reason.
 
-**One simulation**: figures, numbers, log, the settings and parameters it used, and the code version.
+**One simulation**: figures, numbers, log, the settings and parameters it used, and the code version. "Again with
+the latest values" starts a new one from it and shows what has changed on the chip since.
+
+**Comparison**: two simulations of one study side by side, with the settings, parameters and results that differ.
 
 ## A simulation on disk
 
@@ -36,6 +44,7 @@ One directory below the data directory, never changed after it has ended except 
 |---|---|
 | `record.json` | study, status, who asked, where the parameters came from, code version, threads, time |
 | `task.toml`, `device/` | a complete case: the settings, and a copy of the parameters (for a twin: the version and its ancestors, which hold the uncertainties) |
+| `measured.json` | the whole answer of SCQO, when measured values were taken from it |
 | `log.txt` | what the study printed |
 | `output/` | results and figures |
 
@@ -56,8 +65,7 @@ case. What was not recorded then stays "not recorded".
 
 ## Code
 
-`src/studies.jl` (what can be run), `src/simulations.jl` (the directories), `src/runner.jl` (the queue),
-`src/server.jl` (HTTP), `worker.jl` (the process that computes), `static/` (the page: plain JavaScript, no build step).
+`src/studies.jl` (what can be run), `src/simulations.jl` (the directories), `src/scqo.jl` (measured values), `src/runner.jl` (the queue), `src/server.jl` (HTTP), `worker.jl` (the process that computes), `static/` (the page: plain JavaScript, no build step).
 
 ```powershell
 julia --project=web web/test/runtests.jl cases      # these three can run side by side

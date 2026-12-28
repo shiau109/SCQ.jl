@@ -199,7 +199,7 @@ end
 # ---------------------------------------------------------------------------
 
 function read_case(dir)
-    c = open_case(dir; sections = ("anchor", "gate", "search", "map", "spread"))
+    c = open_case(dir; sections = ("gate", "search", "map", "spread"))
     g = section(c, "gate"; required = ("moving", "other", "coupler", "length", "edge"),
                 optional = ("moving_line", "coupler_line", "two_in"))
     moving, other, coupler = (task_element(c, g[k], "[gate] $k") for k in ("moving", "other", "coupler"))
@@ -207,14 +207,6 @@ function read_case(dir)
     two = Symbol(get(g, "two_in", g["moving"]))
     two in (moving, other) || throw(ArgumentError("[gate] two_in must be $moving or $other"))
     0 <= 2 * g["edge"] <= g["length"] || throw(ArgumentError("[gate] two edges of $(g["edge"]) ns do not fit in $(g["length"]) ns"))
-    f01, by = Dict{Symbol,Float64}(), Dict{Symbol,Symbol}()
-    for (e, v) in section(c, "anchor"; optional = string.(element_names(c.device)))
-        if v isa AbstractDict
-            check_keys(v, "[anchor] $e"; required = ("f01",), optional = ("by",))
-            by[Symbol(e)] = Symbol(get(v, "by", "Ej"))
-        end
-        f01[Symbol(e)] = v isa AbstractDict ? v["f01"] : v
-    end
     s = section(c, "search"; required = ("coupler", "moving"))
     window = axis(s["moving"], "[search] moving")
     length(window) == 2 || throw(ArgumentError("[search] moving takes the two ends of a range, from the idle outwards"))
@@ -223,11 +215,8 @@ function read_case(dir)
     sp = merge(Dict("draws" => 48, "seed" => 1), section(c, "spread"; optional = ("draws", "seed")))
     return (; c, spec = c.spec, op = c.op, moving, other, coupler, two, qline = line_of(c.device, moving, get(g, "moving_line", nothing)),
             cline = line_of(c.device, coupler, get(g, "coupler_line", nothing)), length = Float64(g["length"]),
-            edge = Float64(g["edge"]), window, search = axis(s["coupler"], "[search] coupler"), map = m, spread = sp, f01, by)
+            edge = Float64(g["edge"]), window, search = axis(s["coupler"], "[search] coupler"), map = m, spread = sp)
 end
-
-"""The device of the gate: anchored to the measured f01 when the task has them."""
-anchored(k, dev) = isempty(k.f01) ? (dev, []) : anchor(dev, k.op, k.spec, k.f01; k.by)
 
 """Every other transmon of the chip, and how far its 0-1 and 1-2 lines are from the moving member's f01 at the gate."""
 function passed(k, dev, q)
@@ -248,7 +237,7 @@ spread_(v) = 1.4826 * median_(abs.(v .- median_(v)))         # of the middle of 
 
 function run_case(dir)
     k = read_case(dir)
-    dev, moved = anchored(k, k.c.device)
+    dev, moved = k.c.device, k.c.moved
     for m in moved
         println("  anchor: ", m.element, " f01 was off by ", round(1e3 * m.missed; digits = 3), " MHz: ", m.parameter, " ",
                 round(m.from; sigdigits = 6), " -> ", round(m.to; sigdigits = 6),
@@ -267,7 +256,7 @@ function run_case(dir)
     devices = k.c.version == "design" || n == 0 ? Device[] : sample_devices(k.c.twin, k.c.version, n; seed = Int(k.spread["seed"]))
     Threads.@threads :dynamic for i in eachindex(devices)
         draws[i] = try
-            full_swing(k, first(anchored(k, devices[i])), k.search, k.length)
+            full_swing(k, first(anchored(k.c, devices[i])), k.search, k.length)
         catch err
             err isa Union{LOST,ArgumentError} || rethrow()  # a draw whose element cannot reach its measured f01
         end
@@ -313,7 +302,7 @@ function run_case(dir)
     end
     if !isempty(moved)
         data["anchor"] = (["$(m.element).$(m.parameter)" for m in moved], "")
-        data["anchor_f01"] = ([k.f01[m.element] for m in moved], "GHz")
+        data["anchor_f01"] = ([k.c.f01[m.element] for m in moved], "GHz")
         data["anchor_missed"] = ([m.missed for m in moved], "GHz")
     end
     attrs = Dict{String,Any}("moving" => string(k.moving), "other" => string(k.other), "coupler" => string(k.coupler),

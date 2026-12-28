@@ -84,3 +84,20 @@ test("the kind of a value", () => {
   assert.equal(T.choices('or "ng"'), null);
   assert.equal(T.inlineText(T.inline("{ min = 1, max = 2, length = 3 }")), "{ min = 1, max = 2, length = 3 }");
 });
+
+test("a value is put where its key is, or makes a place for itself", () => {
+  const t = '# about\n[model]\nq1 = "Charge(10, 4)"\n\n[at]    # biases\nq1_z = 0.0   # V\nq2_z = { flux = 1 }\n\n# [anchor]\n# q1 = 5.18\n# q2 = { f01 = 4.67, by = "flux_offset" }\n\n[gate]\nedge = 8\n';
+  assert.ok(T.setKey(t, "at", "q1_z", "-0.1129").includes("q1_z = -0.1129  # V\n"));
+  assert.ok(T.setKey(t, "at", "c_z", "0.06").includes("q2_z = { flux = 1 }\nc_z  = 0.06\n\n# [anchor]"));
+  const a = T.setKey(t, "anchor", "q1", "4.8016");
+  assert.ok(a.includes('\n[anchor]\nq1 = 4.8016\n# q2 = { f01'), a);                    // the old value of q2 stays off
+  assert.ok(T.setKey(a, "anchor", "q2", "5.1826").includes('q2 = { f01 = 5.1826, by = "flux_offset" }\n\n[gate]'));
+  const f = T.setKey(t, "field", "f_r", "4.9");
+  assert.ok(f.includes("q2_z = { flux = 1 }\n\n[field]\nf_r = 4.9\n"), f);
+  const bare = T.setKey('[model]\nq1 = "x"\n\n[sweep]\nn = 1\n', "at", "q1_z", "0.1");
+  assert.equal(bare, '[model]\nq1 = "x"\n\n[at]\nq1_z = 0.1\n\n[sweep]\nn = 1\n');
+});
+
+test("two texts are compared by section and key", () => {
+  assert.deepEqual(T.flat("[a]\nx = 1 # c\n# y = 2\n[[g]]\nt = 1\n[[g]]\nt = 2\n"), { "a.x": "1", "g 1.t": "1", "g 2.t": "2" });
+});

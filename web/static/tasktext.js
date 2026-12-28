@@ -114,6 +114,49 @@ export function setSectionOn(text, line, on) {
   return lines.join("\n");
 }
 
+/** Where a section that a task does not have yet goes: after these. */
+const ORDER = ["model", "at", "anchor", "field"];
+
+/**
+ * Set `key` of `[section]` to a number, wherever that takes: an entry that is there, one that is switched off,
+ * a new entry, or a new section. A section that is switched off comes back without its old entries. An entry
+ * such as { f01 = 4.67, by = "flux_offset" } keeps what else it says.
+ */
+export function setKey(text, section, key, value) {
+  text = text.replace(/\r\n/g, "\n");
+  let s = sections(text).find((x) => x.name === section && !x.array);
+  if (!s) {
+    const before = sections(text).filter((x) => x.on && ORDER.indexOf(x.name) >= 0 && ORDER.indexOf(x.name) < Math.max(1, ORDER.indexOf(section)));
+    const lines = text.split("\n"), at = before.length ? extent(text, before[before.length - 1].line)[1] : lines.length;
+    lines.splice(at, 0, "", `[${section}]`, `${key} = ${value}`);
+    return lines.join("\n");
+  }
+  if (!s.on) {
+    const lines = text.split("\n");
+    lines[s.line] = uncomment(lines[s.line]);
+    text = lines.join("\n");
+    s = sections(text).find((x) => x.name === section && !x.array);
+  }
+  const e = s.entries.find((x) => x.key === key && x.on) || s.entries.find((x) => x.key === key);
+  if (e) {
+    if (!e.on) text = setOn(text, e.line, true);
+    const t = inline(e.value), i = t ? t.findIndex((x) => x[0] === "f01") : -1;
+    if (i >= 0) t[i][1] = value;
+    return setValue(text, e.line, i >= 0 ? inlineText(t) : value);
+  }
+  const lines = text.split("\n"), on = s.entries.filter((x) => x.on), last = on.length ? on[on.length - 1] : null;
+  const width = last ? (/^\s*(\S+\s*)=/.exec(lines[last.line]) || ["", ""])[1].length : 0;
+  lines.splice((last ? last.last : s.line) + 1, 0, `${key.padEnd(Math.max(width, key.length + 1))}= ${value}`);
+  return lines.join("\n");
+}
+
+/** Every value of a text as { "section.key": value }, sections that repeat numbered; to compare two texts. */
+export function flat(text) {
+  const out = {};
+  for (const s of sections(text)) if (s.on) for (const e of s.entries) if (e.on) out[(s.name ? s.name + (s.array ? " " + s.index : "") + "." : "") + e.key] = e.value;
+  return out;
+}
+
 /** The lines [from, to) of the section whose header is at `line`, without trailing blank lines. */
 function extent(text, line) {
   const lines = text.split("\n");

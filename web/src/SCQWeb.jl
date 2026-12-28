@@ -5,6 +5,7 @@ The web page of SCQ.jl: start a study, and look at the simulations that were run
 
     studies.jl       what can be run, checking a task before it is run
     simulations.jl   one simulation = one directory, a complete case plus record.json
+    scqo.jl          the latest measured values of a chip, read from the viewer of SCQO
     runner.jl        the queue, and the worker process that computes
     server.jl        the HTTP interface; the page itself is in ../static
 
@@ -20,6 +21,7 @@ const ROOT = normpath(joinpath(@__DIR__, "..", ".."))
 
 include("studies.jl")
 include("simulations.jl")
+include("scqo.jl")
 include("runner.jl")
 include("server.jl")
 

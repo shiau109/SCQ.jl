@@ -16,6 +16,9 @@ q1 = "Charge(15, 5)"
 [at]                                    # optional; the operating point
 q1 = { ng = 0.25 }
 
+[anchor]                                # optional; f01 measured at [at], GHz
+q1 = 4.91
+
 [sweep]                                 # the rest belongs to the study
 ...
 ```
@@ -30,12 +33,17 @@ using ..Twins
 using ..Devices
 using ..Controls
 using ..Models
+using ..Dynamics: anchor
 using ..Store
 
 export Case, open_case, case_provenance, axis, output_dir, results_path, section, table_array, check_keys,
-       at_point, task_element
+       at_point, task_element, anchored
 
-"""An opened case: where it is, the parsed task, the twin it uses and the query it defines."""
+"""
+An opened case: where it is, the parsed task, the twin it uses and the query it defines.
+`device` is the version moved onto the measured frequencies of `[anchor]` (`f01`, `by`);
+`moved` lists what that changed (see `anchor`), and is empty without an `[anchor]`.
+"""
 struct Case
     dir::String
     task::Dict{String,Any}
@@ -44,6 +52,9 @@ struct Case
     device::Device
     spec::ModelSpec
     op::OpPoint
+    f01::Dict{Symbol,Float64}
+    by::Dict{Symbol,Symbol}
+    moved::Vector{Any}
 end
 
 """Throw unless `t` has all of `required` and nothing outside `required` and `optional`."""
@@ -67,7 +78,7 @@ function open_case(dir::AbstractString; sections = ())
     path = joinpath(root, "task.toml")
     isfile(path) || throw(ArgumentError("$root is not a case directory: no task.toml"))
     task = TOML.parsefile(path)
-    check_keys(task, "task.toml"; required = ("twin", "model"), optional = ("at", sections...))
+    check_keys(task, "task.toml"; required = ("twin", "model"), optional = ("at", "anchor", sections...))
     t = check_keys(task["twin"], "task.toml [twin]"; required = ("path",), optional = ("version",))
     tw = open_twin(isabspath(t["path"]) ? t["path"] : joinpath(root, t["path"]))
     version = String(get(t, "version", head(tw)))
@@ -76,8 +87,29 @@ function open_case(dir::AbstractString; sections = ())
         haskey(dev.elements, e) || throw(ArgumentError(
             "task.toml [model]: the device has no element $e; it has $(join(element_names(dev), ", "))"))
     end
-    return Case(root, task, tw, version, dev, spec, OpPoint(get(task, "at", Dict{String,Any}())))
+    f01, by = _read_anchor(task, spec)
+    c = Case(root, task, tw, version, dev, spec, OpPoint(get(task, "at", Dict{String,Any}())), f01, by, [])
+    here, moved = anchored(c, dev)
+    return Case(root, task, tw, version, here, spec, c.op, f01, by, moved)
 end
+
+"""`[anchor]`: `q1 = 4.91` or `q1 = { f01 = 4.91, by = "flux_offset" }`, for elements of the model."""
+function _read_anchor(task, spec)
+    f01, by = Dict{Symbol,Float64}(), Dict{Symbol,Symbol}()
+    for (e, v) in check_keys(get(task, "anchor", Dict{String,Any}()), "task.toml [anchor]"; optional = string.(keys(spec.reps)))
+        if v isa AbstractDict
+            check_keys(v, "task.toml [anchor] $e"; required = ("f01",), optional = ("by",))
+            by[Symbol(e)] = Symbol(get(v, "by", "Ej"))
+        end
+        x = v isa AbstractDict ? v["f01"] : v
+        x isa Real && !(x isa Bool) || throw(ArgumentError("task.toml [anchor] $e: expected a frequency in GHz, got $(repr(x))"))
+        f01[Symbol(e)] = x
+    end
+    return f01, by
+end
+
+"""`anchored(case, device) -> (device, changes)`: any device moved onto the `[anchor]` of the case."""
+anchored(c::Case, dev::Device) = isempty(c.f01) ? (dev, []) : anchor(dev, c.op, c.spec, c.f01; c.by)
 
 """`task_element(case, name, where)`: the element `name` as a Symbol, which must be in `[model]`."""
 function task_element(c::Case, name, where::AbstractString)

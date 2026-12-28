@@ -3,6 +3,7 @@
 #   record.json    what it is, who asked, where the parameters came from, how it went
 #   task.toml      the task; [twin] points at the copy beside it
 #   device/        the parameters as they were: a twin directory without its records
+#   measured.json  when measured values were taken from SCQO: its whole answer, as it was
 #   log.txt        what the study printed
 #   output/        results and figures, as the study writes them
 #
@@ -11,6 +12,7 @@
 const SCHEMA = 1
 const RECORD = "record.json"
 const DEVICE = "device"
+const MEASURED = "measured.json"
 const ACTIVE = ("queued", "running")
 
 _stamp(t = now()) = Dates.format(t, dateformat"yyyy-mm-ddTHH:MM:SS")
@@ -45,6 +47,9 @@ end
 # The device of a simulation
 # ---------------------------------------------------------------------------
 
+"""Copy what the chip is called in SCQO, so that a later simulation can ask for its values again."""
+copy_names(src, dst) = isfile(joinpath(src, "scqo.toml")) && cp(joinpath(src, "scqo.toml"), joinpath(dst, "scqo.toml"))
+
 """Copy what a version of a twin needs: the design, the version and its ancestors (they hold the uncertainties)."""
 function copy_twin(tw::Twin, version, dst)
     mkpath(dst)
@@ -56,6 +61,7 @@ function copy_twin(tw::Twin, version, dst)
         v = version_info(tw, v)["parent"]
     end
     write(joinpath(dst, "HEAD"), version * "\n")
+    copy_names(tw.root, dst)
     return open_twin(dst)
 end
 
@@ -75,6 +81,13 @@ function write_device(dir, req, twins, data)
         mkpath(dst)
         write(joinpath(dst, "design.toml"), text)
         open_twin(dst)
+        names = get(req, "names", Dict{String,Any}())            # a changed twin still has its names in SCQO
+        if haskey(names, "twin")
+            names["twin"] in twins && copy_names(names["twin"], dst)
+        elseif haskey(names, "simulation")
+            old = names_directory(data, names["simulation"], twins)
+            old === nothing || copy_names(old, dst)
+        end
         example = joinpath(ROOT, from, "design.toml")
         same = startswith(from, "devices/") && !occursin("..", from) && isfile(example) &&
                content_hash(d) == content_hash(parse_device(TOML.parsefile(example)))
@@ -90,6 +103,8 @@ function write_device(dir, req, twins, data)
     elseif kind == "simulation"
         old = simulation_dir(data, req["id"])
         cp(joinpath(old, DEVICE), dst)
+        named = names_directory(data, req["id"], twins)
+        named === nothing || isfile(joinpath(dst, "scqo.toml")) || copy_names(named, dst)
         return merge(read_record(old)["device"], Dict{String,Any}("simulation" => String(req["id"])))
     end
     throw(ArgumentError("device: unknown kind $(repr(kind))"))
@@ -129,7 +144,8 @@ function check(req, twins, data)
             op = OpPoint(get(TOML.parse(String(req["task"])), "at", Dict{String,Any}()))
             resolve(d, op)
             out["device"] = summary(d, op)
-            study(req["study"]).mod.read_case(dir)
+            k = study(req["study"]).mod.read_case(dir)
+            out["device"] = summary(k.c.device, op)              # moved onto [anchor], when there is one
             out["ok"] = true
         catch err
             err isa InterruptException && rethrow()
@@ -206,15 +222,17 @@ function tail(path, n = 60_000)
 end
 
 """Everything the page of one simulation shows."""
-function details(data, id; max_files = 200)
+function details(data, id; twins = String[], max_files = 200)
     dir = simulation_dir(data, id)
     r = read_record(dir)
     out = Dict{String,Any}("record" => r, "directory" => abspath(dir), "log" => tail(joinpath(dir, "log.txt")),
                            "task" => without_twin(read(joinpath(dir, "task.toml"), String)))
     try
         d = device(open_twin(joinpath(dir, DEVICE)); version = r["device"]["version"])
-        op = OpPoint(get(TOML.parsefile(joinpath(dir, "task.toml")), "at", Dict{String,Any}()))
-        out["device"], out["device_text"] = summary(d, op), device_text(d)
+        out["device_text"] = device_text(d)
+        c = open_case(dir; sections = setdiff(keys(TOML.parsefile(joinpath(dir, "task.toml"))), ("twin", "model", "at", "anchor")))
+        out["device"] = summary(c.device, c.op)                  # moved onto [anchor], as it was computed
+        out["names"] = names_directory(data, id, twins) !== nothing
     catch err
         out["device_error"] = message(err)
     end
