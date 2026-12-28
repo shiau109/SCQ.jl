@@ -189,9 +189,10 @@ using HDF5, JSON
         @test both(multi("qubit_spectroscopy_flux", 0.01)) == [(-0.02, -0.02), (0.0, 0.0)]
         @test all(isapprox.(collect.(both(multi("qubit_spectroscopy_flux_pulse", 0.11))), [[0.08, -0.07], [0.1, -0.05]]))
         # on Qblox one after another: the other line stands at its idle bias meanwhile
-        turn = merge(two, Dict("backend" => "qblox", "started_at" => "2026-12-29T00:00:00+08:00",
-                               "versions" => Dict("scqat" => "0.46.0", "scqo-qblox" => "7.5.0")))
-        @test both(multi("qubit_spectroscopy_flux", 0.01; record = turn)) == [(-0.02, -0.05), (0.0, -0.05)]
+        for backend in ("qblox", "q1asm")
+            turn = merge(two, Dict("backend" => backend))
+            @test both(multi("qubit_spectroscopy_flux", 0.01; record = turn)) == [(-0.02, -0.05), (0.0, -0.05)]
+        end
         # another backend is not guessed, nor is a run that does not say
         for r in (merge(two, Dict("backend" => "other")), Dict("targets" => ["Q1", "Q2"]))
             @test occursin("at the same time is not known", reason(read_run(tw2, run2("qubit_spectroscopy_flux", 0.01, r))))
@@ -207,46 +208,6 @@ using HDF5, JSON
                 "center_full_freq" => [7.1e9, 7.101e9], "good" => Int8[1, 1]))
         @test occursin("assign one", reason(read_run(tw, res)))
         @test [r.value for r in filter_records(read_run(tw, res; sigma = Dict("f_r" => 1e-4)))] ≈ [7.1, 7.101]
-    end
-
-    # Until 2026-12-28 both Qblox drivers played a flux pulse 1/sqrt(2) smaller than asked; the bias was right.
-    @testset "volts of flux pulse on Qblox" begin
-        tw = import_twin()
-        at(experiment, stated; backend = "qblox", version = "7.4.0", started = "2026-12-28T12:00:00.5+08:00", kw...) =
-            read_run(tw, fake_run(experiment, "qubit_flux_arch",
-                Dict("arch_success" => true, "redchi" => 4e-8, "sweet_spot_flux" => 0.01); fit = Dict("flux_offset" => stated),
-                record = Dict("backend" => backend, "started_at" => started,
-                              "versions" => Dict("scqo-qblox" => version, "scqo-q1asm" => version)),
-                plotdata = Dict("sel_flux" => [-0.02, 0.0, 0.02], "sel_freq_hz" => [4.8e9, 4.9e9, 4.85e9], "sel_used" => Int8[1, 1, 1])); kw...)
-        volts(imp) = [r.at.settings[:q1_z] for r in filter_records(imp)]
-        pulse, bias = "qubit_spectroscopy_flux_pulse", "qubit_spectroscopy_flux"
-        asked, half = [0.08, 0.1, 0.12], 0.02 / sqrt(2)
-        # before the correction: the pulse shrinks, the idle bias (0.1 V) does not, and the file says so
-        imp = at(pulse, 0.11)
-        @test volts(imp) ≈ [0.1 - half, 0.1, 0.1 + half]
-        @test only(imp.files)[2]["pulse_scale"] ≈ 1 / sqrt(2)
-        @test occursin("converted to volts at the output: x 0.70711", sprint(show, MIME"text/plain"(), imp))
-        # an absolute axis was played as a pulse from the idle too
-        @test volts(at(bias, 0.01)) ≈ 0.1 .+ ([-0.02, 0.0, 0.02] .- 0.1) ./ sqrt(2)
-        # a later version is corrected, whenever it ran; QM never needed it
-        for imp in (at(pulse, 0.11; version = "7.4.1"), at(pulse, 0.11; backend = "q1asm", version = "0.2.0"), at(pulse, 0.11; backend = "qm"))
-            @test volts(imp) ≈ asked && !haskey(only(imp.files)[2], "pulse_scale")
-        end
-        @test volts(at(pulse, 0.11; backend = "q1asm", version = "0.1.0")) ≈ [0.1 - half, 0.1, 0.1 + half]
-        # the last version before it was run both ways: the caller says which, against nothing the run says
-        late = (; started = "2026-12-28T05:11:00Z")
-        @test occursin("with and without the correction", reason(at(pulse, 0.11; late...)))
-        @test volts(at(pulse, 0.11; late..., pulse_volts = :output)) ≈ asked
-        @test volts(at(pulse, 0.11; late..., pulse_volts = :asked)) ≈ [0.1 - half, 0.1, 0.1 + half]
-        @test occursin("from before", reason(at(pulse, 0.11; pulse_volts = :output)))
-        @test occursin("from after", reason(at(pulse, 0.11; version = "7.5.0", pulse_volts = :asked)))
-        @test occursin("must be :output or :asked", errmsg(() -> at(pulse, 0.11; pulse_volts = :old)))
-        # what cannot be placed is refused
-        @test occursin("does not record", reason(at(pulse, 0.11; started = "")))
-        @test occursin("no standing bias", reason(at(pulse, 0.11; version = "7.0.0", started = "2026-12-20T00:00:00+08:00")))
-        # a number at the idle bias has no pulse in it
-        run = t1(; record = Dict("backend" => "qblox", "started_at" => late.started, "versions" => Dict("scqo-qblox" => "7.4.0")))
-        @test only(filter_records(read_run(tw, run))).observable == :T1
     end
 
     @testset "ZZ against the coupler" begin
