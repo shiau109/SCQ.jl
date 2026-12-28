@@ -45,7 +45,7 @@ using ..Observables
 import ..Twins: commit!
 
 export transmon_from, Profile, Marginalize, Calibration, Estimate, calibrate, estimate, run_plan, read_plan,
-       sample_devices,
+       sample_devices, version_stages, stage_device, usual_spec, linear_spread, compare_records,
        shifted_records
 
 # ---------------------------------------------------------------------------
@@ -896,6 +896,7 @@ function _summary(cal::Calibration)
         "covariance" => [cal.covariance[i, :] for i in axes(cal.covariance, 1)])
     cal.dof > 0 && (summary["chi2_red"] = cal.chi2_red)
     isempty(cal.locals) || (summary["locals"] = cal.locals)
+    summary["files"] = sort!(unique(String[r.record.source["file"] for r in cal.residuals if haskey(r.record.source, "file")]))
     isempty(cal.nuisance) || (summary["nuisance"] = Dict(k => _rule_string(r) for (k, r) in cal.nuisance))
     return summary
 end
@@ -1092,25 +1093,14 @@ end
 from the covariance of the fit it came from, in that version or an ancestor. The
 spread of a prediction over them is its uncertainty, correlations included.
 Parameters no fit has touched stay at their nominal value, as they did in the fits.
+
+For a question about a frequency itself, `anchor` each draw or use `linear_spread`: see there.
 """
 function sample_devices(tw::Twin, version::AbstractString, n::Integer; seed::Integer = 1)
     dev = device(tw; version)
-    blocks, seen, v = [], Set{Key}(), String(version)
-    while v != "design"                       # newest first: a later fit of a parameter replaces an earlier one
-        info = version_info(tw, v)
-        s = info["summary"]
-        for b in reverse(get(s, "stages", [s]))
-            haskey(b, "covariance") || continue
-            names = first.(split.(b["free"], "@"))
-            keep = [j for j in eachindex(names) if !(names[j] in get(b, "locals", [])) && !(_key(names[j]) in seen) &&
-                    nominal(_getparam(dev, _key(names[j]))) == b["values"][j]]     # not another cooldown's value
-            isempty(keep) && continue
-            union!(seen, _key.(names[keep]))
-            C = Float64.(stack(b["covariance"]))[keep, keep]
-            F = eigen(Symmetric(C))
-            push!(blocks, (_key.(names[keep]), Float64.(b["values"][keep]), F.vectors * Diagonal(sqrt.(max.(F.values, 0.0)))))
-        end
-        v = info["parent"]
+    blocks = map(_blocks(tw, dev, version)) do (ks, C)
+        F = eigen(Symmetric(C))
+        (ks, [nominal(_getparam(dev, k)) for k in ks], F.vectors * Diagonal(sqrt.(max.(F.values, 0.0))))
     end
     rng = MersenneTwister(seed)
     return map(1:n) do _
@@ -1119,6 +1109,205 @@ function sample_devices(tw::Twin, version::AbstractString, n::Integer; seed::Int
                 lo, hi = _bounds(k, q.belief)
                 Param(Fixed(clamp(k[end] == :d ? abs(y) : y, lo, hi)), q.kind; scope = q.scope)
             end for (ks, m, L) in blocks for (k, y) in zip(ks, m .+ L * randn(rng, length(m)))))
+    end
+end
+
+# ---------------------------------------------------------------------------
+# How well a version describes the records
+# ---------------------------------------------------------------------------
+
+"""
+    version_stages(tw, version) -> Vector
+
+The fits a version is made of, its ancestors' first: `(version, name, spec, free, locals, values,
+covariance, chi2_red, n_records, files)`. `free` and `values` are the fitted parameters, a cooldown's own
+as "q1.flux_offset@CD3". `files` are the record files it was fitted to, or those of its whole version when that is
+all the version says (before 2026-12-29). Empty for the design. A version made without a fit has none of its own.
+"""
+function version_stages(tw::Twin, version::AbstractString)
+    out, v = [], String(version)
+    while v != "design"
+        info = version_info(tw, v)
+        s, spec = info["summary"], get(info, "spec", "")
+        parts, here = get(s, "stages", [s]), []
+        for (i, b) in enumerate(parts)
+            haskey(b, "free") && !isempty(spec) || continue
+            name = String(get(b, "name", ""))
+            text = spec                                    # "[first] q1=...; r1=... | [second] ..." when staged
+            if haskey(s, "stages")
+                from = last(findfirst("[$name] ", spec)) + 1
+                to = i == length(parts) ? lastindex(spec) : prevind(spec, first(findnext(" | [$(parts[i+1]["name"])] ", spec, from)))
+                text = spec[from:to]
+            end
+            push!(here, (version = v, name, spec = parse_spec(text), free = String.(b["free"]), locals = String.(get(b, "locals", String[])),
+                         values = Float64.(b["values"]), covariance = Matrix{Float64}(stack(b["covariance"])), chi2_red = Float64(get(b, "chi2_red", NaN)), n_records = Int(get(b, "n_records", 0)),
+                         files = String.(first.(split.(get(b, "files", get(info, "records", String[])), "#"))), whole = !haskey(b, "files")))
+        end
+        prepend!(out, here)
+        v = info["parent"]
+    end
+    return out
+end
+
+function _put(d::Device, names, values)
+    new = Dict{Any,Param}(k => (q = _getparam(d, k); Param(Fixed(x), q.kind; q.source, q.scope)) for (k, x) in zip(_key.(names), values))
+    return isempty(new) ? d : with_params(d, new)
+end
+
+"""
+    stage_device(device, stage, cooldown = "") -> Device
+
+`device` as the model of a stage of `version_stages` sees it: with the values of the stage's `locals`,
+which stand for what that model leaves out and are not written into a version.
+"""
+function stage_device(d::Device, stage, cooldown::AbstractString = "")
+    mine = [i for (i, n) in enumerate(stage.free) if first(split(n, "@")) in stage.locals && (!occursin("@", n) || endswith(n, "@" * cooldown))]
+    return _put(d, first.(split.(stage.free[mine], "@")), stage.values[mine])
+end
+
+"""
+    usual_spec(device, elements) -> ModelSpec
+
+A model for a question about one element or a pair when no fit names one: a transmon with the resonators it is
+coupled to, a resonator with its transmons, two elements with everything that is coupled to both.
+"""
+function usual_spec(d::Device, elements)
+    es = Symbol.(vcat(elements))
+    near(e) = [b for c in values(d.couplings) for (a, b) in (c.between, reverse(c.between)) if a == e]
+    is_r(e) = element(d, e).type == "resonator"
+    others = length(es) == 1 ? filter(x -> is_r(x) != is_r(es[1]), near(es[1])) : setdiff(intersect(near.(es)...), es)
+    rep(e) = is_r(e) ? Fock(4) : length(es) == 1 ? Charge(15, 5) : e in es ? Charge(12, 4) : Charge(12, 3)
+    return ModelSpec(Dict{Symbol,Representation}(e => rep(e) for e in union(es, others)))
+end
+
+"""The devices to average a prediction over: the ends of every modelled ng that is only known as an interval."""
+function _over_ng(d::Device, spec::ModelSpec, op::OpPoint)
+    open_ = [e for e in sort!(collect(keys(spec.reps))) if hasparam(d, e, :ng) && param(d, e, :ng).belief isa Interval &&
+             !(get(op.settings, e, nothing) isa AbstractDict && haskey(op.settings[e], :ng))]
+    axes = [((e, :ng), [param(d, e, :ng).belief.lo, param(d, e, :ng).belief.hi]) for e in open_]
+    return [_fixed(d, n) for n in _grid(axes)]
+end
+
+"""The fitted parameters behind a version, as `sample_devices` takes them: `(keys, covariance)` of every fit."""
+function _blocks(tw::Twin, dev::Device, version)
+    blocks, seen = [], Set{Key}()
+    for s in reverse(version_stages(tw, version))      # newest first: a later fit of a parameter replaces an earlier one
+        names = first.(split.(s.free, "@"))
+        keep = [j for j in eachindex(names) if !(names[j] in s.locals) && !(_key(names[j]) in seen) &&
+                nominal(_getparam(dev, _key(names[j]))) == s.values[j]]              # not another cooldown's value
+        isempty(keep) && continue
+        union!(seen, _key.(names[keep]))
+        push!(blocks, (_key.(names[keep]), s.covariance[keep, keep]))
+    end
+    return blocks
+end
+
+"""
+    linear_spread(f, tw, version; elements = nothing, stage = 0) -> Float64, or a vector when `f` gives one
+
+The standard deviation of `f(device)` that the version's covariances give to first order. `elements` limits it to
+the parameters of these elements, their couplings and their entries in the flux lines.
+
+With `stage` (an index into `version_stages`), `f` gets the device as that fit's model sees it, `locals` included. A
+fit with `locals` has its own covariance for all it freed, and that one is used alone: an Ec from another fit, moved
+without the local Ej that made up for it, would move every frequency.
+
+Where f01 is known to kHz but Ec is not, Ec and Ej lie in a narrow bent valley. Devices drawn from the covariance
+(`sample_devices`) leave it, and their f01 scatters by tens of MHz; to first order it does not. Along an asymmetry
+`d` that the records hardly fix, the covariance is wide on purpose and this is an upper estimate.
+"""
+function linear_spread(f, tw::Twin, version::AbstractString; elements = nothing, stage::Integer = 0)
+    dev, stages = device(tw; version), version_stages(tw, version)
+    blocks = _blocks(tw, dev, version)
+    stage == 0 && return _spread(f, dev, blocks, elements)
+    return _spread(f, stage_device(dev, stages[stage]), _stage_blocks(stages[stage], "", blocks), elements)
+end
+
+"""The covariance to use for a question in the model of a stage; `blocks` are those of the whole version."""
+function _stage_blocks(s, cooldown, blocks)
+    isempty(s.locals) && return blocks
+    mine = [j for (j, n) in enumerate(s.free) if !occursin("@", n) || endswith(n, "@" * cooldown)]
+    return [(_key.(first.(split.(s.free[mine], "@"))), s.covariance[mine, mine])]
+end
+
+function _spread(f, dev::Device, blocks, elements)
+    f0 = f(dev)
+    var = zero(f0)
+    concerns(k) = elements === nothing || (length(k) == 3 ? k[3] in elements : haskey(dev.couplings, k[1]) ? all(in(elements), dev.couplings[k[1]].between) : k[1] in elements)
+    for (ks, C) in blocks
+        on = findall(concerns, ks)
+        g = map(on) do j
+            x, q = nominal(_getparam(dev, ks[j])), _getparam(dev, ks[j])
+            h = 0.05 * sqrt(C[j, j])
+            h == 0 && return zero(f0)
+            (f(with_params(dev, Dict{Any,Param}(ks[j] => Param(Fixed(x + h), q.kind; scope = q.scope)))) - f0) / h
+        end
+        isempty(on) || (var = var .+ max.(0.0, sum(C[a, b] .* g[i] .* g[j] for (i, a) in enumerate(on), (j, b) in enumerate(on))))
+    end
+    return sqrt.(var)
+end
+
+"""
+    compare_records(tw, version = head(tw); records = records(tw)) -> Vector
+
+Every record beside what the version predicts for it: `(record, predicted, spread, pull, stage, fitted, verdict,
+problem)`.
+
+- `stage` (an index into `version_stages`) is the fit whose model and `locals` are used: the one the record's file was
+  fitted in, else the first that holds all its targets. It is 0 when no fit holds them; `usual_spec` then gives the
+  model, and the prediction rests on values nobody fitted.
+- `pull` is (predicted - value) / sigma, with the record's own sigma, as in the fit.
+- `spread` is the uncertainty of the prediction (`linear_spread`), for a record the version was not fitted to.
+- `verdict`: `:fits` within 3 sigma; `:off` beyond, and beyond 3 times the spread as well for a record that was not
+  fitted; `:unsure` in between: the version does not know it well enough; `:unfitted` when `stage` is 0; `:none`
+  without a prediction, and `problem` says why.
+
+An ng known only as an interval is averaged over its ends.
+"""
+function compare_records(tw::Twin, version::AbstractString = head(tw); records::AbstractVector{Record} = Twins.records(tw))
+    dev, stages = device(tw; version), version_stages(tw, version)
+    blocks = _blocks(tw, dev, version)
+    file(r) = String(get(r.source, "file", ""))
+    together = Dict{String,Set{Symbol}}()                       # all targets of a file
+    foreach(r -> union!(get!(together, file(r), Set{Symbol}()), r.target), records)
+    holds(s, es) = all(e -> haskey(s.spec.reps, e), es)
+    function stage_of(r)
+        mine = [i for (i, s) in enumerate(stages) if file(r) in s.files && holds(s, r.target)]
+        # a version that only lists its files: a scan of a coupler belongs to the fit that holds everything it measured
+        whole = [i for i in mine if holds(stages[i], together[file(r)])]
+        isempty(whole) || return whole[1], true
+        isempty(mine) || return mine[1], true
+        return something(findfirst(s -> holds(s, r.target), stages), 0), false
+    end
+    "The parameters that a cooldown has for itself."
+    function own(d, cd)
+        for s in stages
+            mine = [i for i in eachindex(s.free) if endswith(s.free[i], "@" * cd) && !(first(split(s.free[i], "@")) in s.locals)]
+            d = _put(d, first.(split.(s.free[mine], "@")), s.values[mine])
+        end
+        return d
+    end
+    return map(records) do r
+        i, fitted = stage_of(r)
+        spec = i > 0 ? stages[i].spec : usual_spec(dev, r.target)
+        seen = own(dev, r.cooldown)
+        i > 0 && (seen = stage_device(seen, stages[i], r.cooldown))
+        function ask(d)
+            ds = _over_ng(d, spec, r.at)
+            return sum(predict(x, r.observable, r.target, r.at, spec) for x in ds) / length(ds)
+        end
+        out(q, s, v, why = "") = (record = r, predicted = q, spread = s, pull = (q - r.value) / r.sigma, stage = i, fitted, verdict = v, problem = why)
+        try
+            q = ask(seen)
+            miss = abs(q - r.value)
+            i == 0 && return out(q, NaN, :unfitted)
+            fitted && return out(q, 0.0, miss <= 3r.sigma ? :fits : :off)
+            s = _spread(ask, seen, _stage_blocks(stages[i], r.cooldown, blocks), collect(keys(spec.reps)))
+            return out(q, s, miss <= 3r.sigma ? :fits : miss <= 3 * hypot(r.sigma, s) ? :unsure : :off)
+        catch err
+            err isa Union{AmbiguousLabel,NotATransmon,ArgumentError} || rethrow()
+            return out(NaN, NaN, :none, err isa ArgumentError ? err.msg : sprint(showerror, err))
+        end
     end
 end
 

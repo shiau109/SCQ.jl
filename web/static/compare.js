@@ -2,7 +2,7 @@
 import { h, fill, api, when, shortNumber } from "/static/common.js";
 import { flat } from "/static/tasktext.js";
 
-export function comparePage(main, query) {
+export function comparePage(main, go, query) {
   const ids = [query.get("a"), query.get("b")];
   let stopped = false;
   fill(main, h("h1", {}, "Comparison"), h("p", { class: "muted" }, "Loading..."));

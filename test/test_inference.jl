@@ -348,6 +348,79 @@ using LinearAlgebra
         @test sum((x .- sum(x) / 4000) .* (y .- sum(y) / 4000)) / 3999 / (sd(x) * sd(y)) ≈ c atol = 0.05
     end
 
+    @testset "how well a version describes its records" begin
+        # a chip whose truth is known: q1 with its resonator, and q1 with q2 through a stage that has q1.Ej to itself
+        truth = parse_device(TOML.parse("""
+            [chip]
+            name = "known"
+            [elements.q1]
+            type = "transmon"
+            Ec = 0.2
+            Ej = 16.0
+            ng = 0.0
+            [elements.q2]
+            type = "transmon"
+            Ec = 0.21
+            Ej = 13.0
+            ng = 0.0
+            [elements.r1]
+            type = "resonator"
+            f = 6.5
+            [couplings.q1_r1]
+            type = "capacitive"
+            between = ["q1", "r1"]
+            g = 0.05
+            [couplings.q1_q2]
+            type = "capacitive"
+            between = ["q1", "q2"]
+            g = 0.006
+            """))
+        loose = with_params(truth, Dict((:q1, :Ej) => Param(Gaussian(15.0, 2.0), :freq), (:q1, :Ec) => Param(Gaussian(0.19, 0.02), :freq), (:q2, :Ej) => Param(Gaussian(12.5, 2.0), :freq)))
+        raw = device_to_toml(loose)
+        t2 = init_twin(joinpath(mktempdir(), "known"), raw)
+        m1, m2 = ModelSpec(q1 = Charge(10, 4), r1 = Fock(3)), ModelSpec(q1 = Charge(10, 4), q2 = Charge(10, 3))
+        put(file, rs...) = import_records!(t2, file, Dict("cooldown" => "cd1"), Record[Record(o, t, OpPoint(), v, s, "cd1", Dict{String,Any}()) for (o, t, v, s) in rs])
+        see(o, t, m) = predict(truth, o, t, OpPoint(), m)
+        put("a_single", (:f01, [:q1], see(:f01, :q1, m1), 1e-5), (:alpha, [:q1], see(:alpha, :q1, m1), 1e-5))
+        put("b_pair", (:f01, [:q1], see(:f01, :q1, m2), 1e-5), (:f01, [:q2], see(:f01, :q2, m2), 1e-5))
+        put("c_later", (:f01, [:q1], see(:f01, :q1, m1) + 2e-5, 1e-5), (:f01, [:q1], see(:f01, :q1, m1) + 2e-3, 1e-5), (:T2echo, [:q1], 1e4, 1e2), (:f_r, [:r1], see(:f_r, :r1, m1), 1e-5))
+        @test [x.verdict for x in compare_records(t2, "design")] == [:unfitted, :unfitted, :unfitted, :unfitted, :unfitted, :unfitted, :none, :unfitted]
+        plan = [(name = "alone", free = ["q1.Ec", "q1.Ej"], spec = m1, filter = Dict("file" => "a_"), nuisance = Dict(), start = Dict(), cooldown = nothing, nstart = 4),
+                (name = "both", free = ["q1.Ej", "q2.Ej"], spec = m2, filter = Dict("file" => "b_"), nuisance = Dict(), start = Dict(), cooldown = nothing, nstart = 4, locals = ["q1.Ej"])]
+        id = commit!(t2, run_plan(t2, plan))
+        st = version_stages(t2, id)
+        @test [s.name for s in st] == ["alone", "both"] && st[1].spec == m1 && st[2].locals == ["q1.Ej"] && st[2].files == ["b_pair.toml"]
+        @test isempty(version_stages(t2, "design"))
+        x = compare_records(t2, id)
+        @test [c.stage for c in x] == [1, 1, 2, 2, 1, 1, 1, 1] && [c.fitted for c in x] == [true, true, true, true, false, false, false, false]
+        # the pair's record of q1 only fits with the pair's own Ej of q1: the resonator shifts it by some MHz
+        @test abs(see(:f01, :q1, m1) - see(:f01, :q1, m2)) > 1e-3
+        @test [c.verdict for c in x] == [:fits, :fits, :fits, :fits, :fits, :off, :none, :fits]
+        @test x[6].pull ≈ -200 atol = 5
+        @test occursin("dephasing", x[7].problem) && isnan(x[7].predicted)
+        # to first order the f01 is as well known as it was measured, although Ec and Ej are not
+        f(d) = predict(d, :f01, :q1, OpPoint(), m1)
+        @test linear_spread(f, t2, id) ≈ 1e-5 rtol = 0.2
+        @test linear_spread(d -> [f(d), 2f(d)], t2, id) ≈ [1, 2] .* linear_spread(f, t2, id)
+        @test linear_spread(f, t2, id; elements = [:q2]) == 0 && linear_spread(f, t2, "design") == 0
+        # in the pair's model too: its own Ej of q1 makes up for whatever Ec of q1 is
+        g(d) = predict(d, :f01, :q1, OpPoint(), m2)
+        @test linear_spread(g, t2, id; stage = 2) ≈ 1e-5 rtol = 0.2
+        @test linear_spread(d -> g(stage_device(d, st[2])), t2, id) > 5e-5                       # what mixing the two fits would give
+        # a new record that is better known than the version is not held against it within the version's own error
+        put("d_sharper", (:alpha, [:q1], see(:alpha, :q1, m1) + 2e-5, 1e-9))
+        @test last(compare_records(t2, id)).verdict == :unsure
+        # a version written before the stages listed their files: the file's targets tell its stage
+        path = joinpath(t2.root, "versions", "$id.toml")
+        old = TOML.parsefile(path)
+        foreach(s -> delete!(s, "files"), old["version"]["summary"]["stages"])
+        open(io -> TOML.print(io, old), path, "w")
+        @test [c.stage for c in compare_records(t2, id)][1:4] == [1, 1, 2, 2]
+
+        @test usual_spec(truth, :q1) == ModelSpec(q1 = Charge(15, 5), r1 = Fock(4))
+        @test usual_spec(truth, [:q1, :q2]) == ModelSpec(q1 = Charge(12, 4), q2 = Charge(12, 4))
+    end
+
     @testset "what calibrate refuses" begin
         recs = [rec(:f01, :q2, 4.9, 1e-3)]
         s = ModelSpec(q2 = Charge(10, 3))

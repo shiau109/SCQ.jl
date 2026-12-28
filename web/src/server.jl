@@ -83,7 +83,7 @@ function _studies(data)
         r = read_record(joinpath(data, id))
         r["status"] == "done" && haskey(r, "seconds") && push!(get!(times, r["study"], Float64[]), r["seconds"])
     end
-    order = ["transmon_spectrum", "qr_coupling", "qq_coupling", "cz_gate", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist"]
+    order = ["bias_sweep", "transmon_spectrum", "qr_coupling", "qq_coupling", "cz_gate", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist"]
     rank(s) = something(findfirst(==(s.name), order), length(order) + 1)
     return [Dict("name" => s.name, "title" => s.title, "question" => s.question, "needs" => s.needs, "measured" => s.measured,
                  "examples" => [Dict("name" => n, "about" => headline(read(f, String))) for (n, f) in examples(s.name)],
@@ -222,7 +222,7 @@ function handler(cfg::Config, runner::Runner)
     data, stamp = cfg.data, code_stamp()
     r = HTTP.Router(_ -> throw(NotFound("no such page")))
     page = _ -> _file(joinpath(STATIC, "index.html"))
-    for p in ("/", "/new", "/compare", "/simulation/{id}")
+    for p in ("/", "/new", "/compare", "/twins", "/explore", "/simulation/{id}")
         HTTP.register!(r, "GET", p, page)
     end
     HTTP.register!(r, "GET", "/static/{name}", req -> begin
@@ -239,6 +239,17 @@ function handler(cfg::Config, runner::Runner)
     HTTP.register!(r, "GET", "/api/studies", _ -> _json(_studies(data)))
     HTTP.register!(r, "GET", "/api/twins", _ -> _json(_twins(cfg.twins)))
     HTTP.register!(r, "GET", "/api/twin", req -> _json(_twin_device(_query(req), cfg.twins)))
+    HTTP.register!(r, "GET", "/api/twin/view", req -> begin
+        q = _query(req)
+        q["path"] in cfg.twins || throw(ArgumentError("$(q["path"]) is not one of the twins of this server"))
+        tw = open_twin(q["path"])
+        _json(merge(twin_view(tw, get(q, "version", head(tw))), Dict("path" => q["path"])))       # as the configuration spells it
+    end)
+    HTTP.register!(r, "GET", "/api/devices", _ -> _json([Dict("name" => n, "subjects" => [s.id for s in subjects(device(open_twin(joinpath(DEVICES_DIR, n))), [])])
+                                                         for n in readdir(DEVICES_DIR) if isdir(joinpath(DEVICES_DIR, n))]))
+    HTTP.register!(r, "POST", "/api/explore/start", req -> (b = _body(req); _json(explore_start(b["device"], b["subject"], cfg.twins))))
+    HTTP.register!(r, "POST", "/api/explore", req -> _json(explore(_body(req), cfg.twins)))
+    HTTP.register!(r, "POST", "/api/explore/case", req -> _json(explore_case(_body(req), cfg.twins)))
     HTTP.register!(r, "GET", "/api/start", req -> _json(_start(_query(req), data, cfg.twins)))
     HTTP.register!(r, "POST", "/api/check", req -> _json(check(_body(req), cfg.twins, data)))
     HTTP.register!(r, "GET", "/api/simulations", _ -> _json(_list(data, runner)))

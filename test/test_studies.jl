@@ -4,7 +4,7 @@ using HDF5, LinearAlgebra
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -36,6 +36,22 @@ using HDF5, LinearAlgebra
         @test size(r["levels"]) == (5, 11)
         @test r["levels"][2:3, end] ≈ r["levels_duffing"][2:3, end] rtol = 1e-9        # matched at f01 and alpha
         @test r["levels"][2, end] ≈ 0.200535 * (sqrt(8 * 120) - 1) rtol = 0.01
+    end
+    @testset "bias_sweep" begin
+        r = result(BiasSweep.run_case(copy_case("bias_sweep", "example", "length = 61" => "length = 4")))
+        d = device(open_twin(joinpath(ROOT, "devices", "pair_with_coupler")))
+        m, op = ModelSpec(q1 = Charge(12, 4), q2 = Charge(12, 4), c = Charge(12, 3)), OpPoint(c_z = 0.1)
+        @test r["questions"] == ["zz q1 q2", "f01 q1", "f01 q2"] && r["units"] == ["GHz", "GHz", "GHz"] && r["x"][2] ≈ 0.1
+        @test r["values"][:, 2] ≈ [predict(d, :zz, [:q1, :q2], op, m), predict(d, :f01, :q1, op, m), predict(d, :f01, :q2, op, m)]
+        r = result(BiasSweep.run_case(copy_case("bias_sweep", "example", "line   = \"c_z\"  " => "ng = \"q1\"", "max = 0.3, length = 61" => "max = 0.5, length = 3")))
+        @test r["values"][2, 1] != r["values"][2, 3] && isapprox(r["values"][2, 1], r["values"][2, 3]; rtol = 1e-4)
+        # half a flux quantum of a symmetric coupler: no transmon there, and no number
+        d2 = with_params(d, Dict((:c, :d) => Param(Fixed(0.0), :none)))
+        half = (0.5 - nominal(d2, :c, :flux_offset)) / nominal(d2.controls[:c_z].M[:c])
+        @test all(isnan, BiasSweep.ask_all(d2, OpPoint(c_z = half), m, [(:f01, [:q1])]))
+        bad(a, b) = errmsg(() -> BiasSweep.read_case(copy_case("bias_sweep", "example", a => b)))
+        @test occursin("unknown observable f10", bad("\"f01 q1\"", "\"f10 q1\"")) && occursin("q7 is not in [model]", bad("\"f01 q1\"", "\"f01 q7\""))
+        @test occursin("not a flux line", bad("\"c_z\"", "\"d_z\"")) && occursin("give line", bad("line   = \"c_z\"", "line = \"c_z\"\nng = \"q1\""))
     end
     @testset "qr_coupling" begin
         r = result(QRCoupling.run_case(copy_case("qr_coupling", "example", "Fock(30)" => "Fock(10)", "photons   = 5" => "photons   = 2")))

@@ -1,0 +1,4 @@
+module   = "BiasSweep"
+title    = "Against a bias"
+question = "f01, anharmonicity, chi or ZZ against a flux bias or ng, as a measurement would see them"
+needs    = "the elements asked about; a flux line, or a transmon for ng"

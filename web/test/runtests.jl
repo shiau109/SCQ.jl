@@ -139,6 +139,44 @@ end
         r = rows(value("qa", "f_01_hz", 5.1e9, source(here, "08")); task = merge(task, Dict("idle" => Dict("q1" => 5.0))), study = "transfer")
         @test r["at", "q1_z"]["use"] == "no" && r["anchor", "q1"]["use"] == "no" && r["at", "q2_z"]["use"] == "yes"
     end
+    @testset "a twin beside its measurements, and what can be explored" begin
+        d = device(open_twin(joinpath(W.DEVICES_DIR, "pair_with_coupler")))
+        @test [s.id for s in W.subjects(d, [])] == ["q1", "q2", "q1 q2", "c"]                       # the coupler is no partner of its own qubits
+        @test [s.id for s in W.subjects(device(open_twin(joinpath(W.DEVICES_DIR, "star_3q1r"))), [])] == ["q1", "q3", "qe", "q1 qe", "q3 qe"]
+        tw = calibrated_twin()
+        m = ModelSpec(q1 = Charge(15, 5), r1 = Fock(4))
+        truth = predict(device(tw), :f01, :q1, OpPoint(), m)
+        import_records!(tw, "run", Dict("cooldown" => "cd1"), Record[Record(:f01, [:q1], OpPoint(), truth + x, 1e-6, "cd1", Dict{String,Any}()) for x in (0.0, 0.5)])
+        v = JSON.parse(JSON.json(W.twin_view(tw, "v0002")); dicttype = Dict{String,Any})
+        @test (v["chip"], v["version"], [x["id"] for x in v["versions"]]) == ("paper_q1", "v0002", ["design", "v0001", "v0002"])
+        ej = only(p for p in v["parameters"] if p["key"] == "q1.Ej")
+        @test ej["value"] == 20.0 && ej["sigma"] == 0.1 && ej["design"]["value"] == nominal(device(tw; version = "design"), :q1, :Ej)
+        @test all(r["verdict"] == "unfitted" for r in v["records"]) && v["records"][1]["predicted"] ≈ truth      # nobody said in which model it was fitted
+
+        dev = Dict{String,Any}("kind" => "device", "name" => "pair_with_coupler")
+        s = W.explore_start(dev, "q1 q2", String[])
+        @test s["lines"][1]["name"] == "c_z" && s["asks"][1] == "zz q1 q2" && s["n_records"] == 0 && "q1_c.g" in [p["key"] for p in s["movable"]]
+        req = Dict{String,Any}("device" => dev, "subject" => "q1 q2", "asks" => ["zz q1 q2", "f01 q1"], "at" => Dict{String,Any}("q1_z" => 0.01, "c_z" => 0.1),
+                               "axis" => Dict{String,Any}("line" => "c_z", "min" => 0.0, "max" => 0.2, "points" => 3))
+        x = W.explore(req, String[])
+        spec = usual_spec(d, [:q1, :q2])
+        @test x["here"] ≈ [predict(d, :zz, [:q1, :q2], OpPoint(q1_z = 0.01, c_z = 0.1), spec), predict(d, :f01, :q1, OpPoint(q1_z = 0.01, c_z = 0.1), spec)]
+        @test x["curves"][1][2] ≈ x["here"][1] && !haskey(x, "before") && isempty(x["records"])
+        req["changes"] = Dict{String,Any}("q1.Ec" => 0.16)
+        y = W.explore(req, String[])
+        @test y["here_before"] == x["here"] && y["before"] == x["curves"] && y["here"][2] ≈
+              predict(with_params(d, Dict((:q1, :Ec) => Param(Fixed(0.16), :freq))), :f01, :q1, OpPoint(q1_z = 0.01, c_z = 0.1), spec)
+        # saved, it is the same computation as a simulation
+        c = W.explore_case(req, String[])
+        dir = mktempdir()
+        W.write_case(dir, c, String[], "")
+        r = first(read_result(W.study("bias_sweep").mod.run_case(dir)))
+        @test r["values"][1, :] ≈ Float64.(y["curves"][1]) && c["device"]["from"] == "devices/pair_with_coupler"
+        for (k, w) in (("changes" => Dict{String,Any}("q1.Ex" => 1.0), "no parameter q1.Ex"), ("asks" => ["zz q1 q7"], "cannot ask"), ("subject" => "q7", "nothing called"), ("device" => Dict("kind" => "device", "name" => ".."), "no device"),
+                       ("device" => Dict("kind" => "twin", "path" => tw.root, "version" => "v0001"), "not one of the twins"))
+            @test_throws w W.explore(merge(req, Dict(k)), String[])
+        end
+    end
     @testset "importing a case from the command line" begin
         src, data, tw = mktempdir(), mktempdir(), calibrated_twin()
         x = W.example("transmon_spectrum", "example")

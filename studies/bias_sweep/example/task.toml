@@ -1,0 +1,16 @@
+# ZZ of two qubits and their frequencies while the coupler between them is tuned.
+[twin]
+path    = "../../../devices/pair_with_coupler"
+version = "design"
+
+[model]
+q1 = "Charge(12, 4)"
+q2 = "Charge(12, 4)"
+c  = "Charge(12, 3)"
+
+[sweep]
+line   = "c_z"                  # a flux line (V); or: ng = "q1"
+values = { min = 0.0, max = 0.3, length = 61 }
+
+[observe]
+list = ["zz q1 q2", "f01 q1", "f01 q2"]     # f01, f12, alpha, f_r, chi, zz, g01 and their elements
