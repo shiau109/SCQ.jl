@@ -16,11 +16,16 @@ function _ask(source, base, path)
         err isa InterruptException && rethrow()
         throw(ArgumentError("$source ($base) does not answer"))
     end
-    r.status == 404 && throw(ArgumentError("$source: " * try
-        String(JSON.parse(String(r.body))["detail"])
-    catch
-        "it has no such address; its SCQO may be older than this page needs"
-    end))
+    if r.status == 404
+        why = try
+            String(JSON.parse(String(r.body))["detail"])
+        catch
+            ""
+        end
+        # "Not Found" is the web framework's own answer: the viewer does not know the address at all
+        why in ("", "Not Found") && (why = "its SCQO is older than this page needs (7.6.0)")
+        throw(ArgumentError("$source: $why"))
+    end
     r.status == 200 || throw(ArgumentError("$source answered $(r.status)"))
     x = try
         JSON.parse(String(r.body); dicttype = Dict{String,Any})
