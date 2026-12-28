@@ -11,6 +11,25 @@ julia web/serve.jl
 Then open http://127.0.0.1:8150/. Stop it with Ctrl+C. The first simulation after a start takes about a
 minute longer, because the code is compiled; the ones after it do not.
 
+## On a server
+
+The same three steps on Linux (tried with Julia 1.13):
+
+```bash
+julia --project=web -e 'using Pkg; Pkg.instantiate()'
+cp web/config.example.toml web/config.toml     # data directory, twins, threads, and [scqo] with the viewer's address
+julia web/serve.jl
+```
+
+Keep `host = "127.0.0.1"` and open it from your own computer through SSH, because the page has no login:
+
+```bash
+ssh -L 8150:127.0.0.1:8150 <server>            # then http://127.0.0.1:8150/ in your browser
+```
+
+The page and the process that computes take 1 to 1.5 GB of memory each. Back up the data directory: it is the only copy
+of the simulations.
+
 ## Pages
 
 **Simulations**: every simulation with its figure, device, source of the parameters and status.

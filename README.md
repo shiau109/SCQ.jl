@@ -17,8 +17,9 @@ predict(d, :zz, [:q1, :q2], OpPoint(q1 = (flux = 0.1,)), ModelSpec(q1 = Charge(1
 
 - [Getting started](docs/getting-started.md): install, ask a question, run a study, calibrate
 - [Studies](studies/README.md): the simulations that are ready to run
+- [Changes](CHANGELOG.md)
 - [The design](docs/design/digital_twin.md): concepts, units, conventions, decisions
 - [The web page](web/README.md): run the studies from a browser and look at earlier results
 - [Conventions](CONVENTIONS.md): how a study and a case are organized
 
-Needs Julia 1.12. Set up once with `julia --project=. -e "using Pkg; Pkg.instantiate()"`.
+Needs Julia 1.12 or later. Set up once with `julia --project=. -e "using Pkg; Pkg.instantiate()"`.
