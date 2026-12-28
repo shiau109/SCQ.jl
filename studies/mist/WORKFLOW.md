@@ -14,6 +14,11 @@ at or above the largest `2 g |alpha|` of the sweep. Each undriven level is follo
 
 Both use the same modes, so asking for both costs nothing extra.
 
+No mode is given to two levels: the largest overlap is assigned first (`SCQ.Floquet.track`), and the modes
+are orthonormal, so the populations of all levels add up to 1. Where the drive mixes levels strongly, the
+largest overlap of a level can be below 1/2. This is common for the levels above |1> at high photon
+numbers. Their labels are then a convention: read which level the qubit ended in after the pulse.
+
 ## Stage 2: the projection sweep
 
 For every point (ng, and drive rate or photon number), and for the transmon prepared in |0> and in |1>:
@@ -41,7 +46,8 @@ point does not depend on the other points of the list.
 `overwrite` decides about files with another hash: `ask` once for all, `skip` (keep, with a warning) or
 `force` (recompute everything). A kept Floquet file is used with the amplitude grid stored in it.
 
-**The hash does not see the code.** After a change of the code that alters results, rerun with `force`.
+**The hash does not see the code**, except the rule that names the modes (`LABEL_RULE`). After a change of
+the code that alters results, rerun with `force`.
 
 ## Known approximations
 
@@ -70,3 +76,10 @@ Two things are different on purpose:
   after the pulse by up to 0.006.
 
 Old files stay readable, but their hashes do not match, so a rerun recomputes them.
+
+## Compared with the version before 2026-12-28
+
+Every level took the mode it overlaps most, on its own. On paper_q1 (12 levels, `bare`) two levels then
+shared a mode at 31 % of the (ng, amplitude) points, nearly always two levels above |1>, and the summed
+population went from 0 to 2. `adiabatic` had no duplicate there. The labels of |0> and |1> move at 0.004 %
+and 0.06 % of the points, so the population outside the prepared state hardly changes.

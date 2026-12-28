@@ -110,13 +110,15 @@ using HDF5, LinearAlgebra
     end
     @testset "mist" begin
         S = MIST.MISTStorage
-        dir = copy_case("mist", "example", "\"force\"" => "\"skip\"")
+        dir = copy_case("mist", "example", "\"force\"" => "\"skip\"", "[\"adiabatic\"]" => "[\"adiabatic\", \"bare\"]")
         list = MIST.run_case(dir)
         file = joinpath(only(readdir(list; join = true)), "populations.h5")
         r = S.read_populations(file)
         @test r.n_bar[1][end] ≈ 12.5 rtol = 0.01
         @test r.pops[1]["adiabatic"][end, 1] > 0.999
-        @test sum(r.pops[2]["adiabatic"]; dims = 2) ≈ ones(length(r.times)) atol = 1e-4
+        for ref in ("adiabatic", "bare")
+            @test sum(r.pops[2][ref]; dims = 2) ≈ ones(length(r.times)) atol = 1e-4
+        end
         # nothing is recomputed, and a changed window recomputes the sweep but not the Floquet basis
         old = mtime(file)
         MIST.run_case(dir)
