@@ -2,6 +2,12 @@
 
 Versions follow `Project.toml`. While the major number is 0, a new minor number may change how things are used.
 
+## Unreleased
+
+- `cz_gate` takes the flux lines as they are (`[lines]`: delay and tails): how well the delay must be right, how a gate changes
+  after another one (`[after]`), and which pulse of the opposite sign behind the gate takes that away (`[scan]`, `[counter]`).
+  `[gate] coupler_edge` gives the coupler an edge of its own. A task without these sections gives the numbers it gave before.
+
 ## 0.3.0 (2026-12-28)
 
 **A web page** (`web/README.md`), a package of its own beside SCQ.jl:
