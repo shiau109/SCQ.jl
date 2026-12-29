@@ -69,11 +69,12 @@ function check_keys(t::AbstractDict, where::AbstractString; required = (), optio
 end
 
 """
-    open_case(dir; sections) -> Case
+    open_case(dir; sections, together = true) -> Case
 
-`sections`: the study's own top-level names in `task.toml`.
+`sections`: the study's own top-level names in `task.toml`. `together = false`: the study never models the elements of
+`[model]` in one system (a whole chip would be too large), so `[anchor]` moves each in a model of its own.
 """
-function open_case(dir::AbstractString; sections = ())
+function open_case(dir::AbstractString; sections = (), together::Bool = true)
     root = abspath(dir)
     path = joinpath(root, "task.toml")
     isfile(path) || throw(ArgumentError("$root is not a case directory: no task.toml"))
@@ -89,7 +90,7 @@ function open_case(dir::AbstractString; sections = ())
     end
     f01, by = _read_anchor(task, spec)
     c = Case(root, task, tw, version, dev, spec, OpPoint(get(task, "at", Dict{String,Any}())), f01, by, [])
-    here, moved = anchored(c, dev)
+    here, moved = anchored(c, dev; together)
     return Case(root, task, tw, version, here, spec, c.op, f01, by, moved)
 end
 
@@ -108,8 +109,17 @@ function _read_anchor(task, spec)
     return f01, by
 end
 
-"""`anchored(case, device) -> (device, changes)`: any device moved onto the `[anchor]` of the case."""
-anchored(c::Case, dev::Device) = isempty(c.f01) ? (dev, []) : anchor(dev, c.op, c.spec, c.f01; c.by)
+"""`anchored(case, device; together) -> (device, changes)`: any device moved onto the `[anchor]` of the case."""
+function anchored(c::Case, dev::Device; together::Bool = true)
+    isempty(c.f01) && return dev, []
+    together && return anchor(dev, c.op, c.spec, c.f01; c.by)
+    changes = []
+    for (e, f) in sort!(collect(c.f01))
+        dev, moved = anchor(dev, c.op, ModelSpec(e => c.spec.reps[e]), Dict(e => f); by = filter(x -> first(x) == e, c.by))
+        append!(changes, moved)
+    end
+    return dev, changes
+end
 
 """`task_element(case, name, where)`: the element `name` as a Symbol, which must be in `[model]`."""
 function task_element(c::Case, name, where::AbstractString)

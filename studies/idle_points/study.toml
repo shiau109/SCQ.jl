@@ -1,0 +1,5 @@
+module   = "IdlePoints"
+title    = "Idle points"
+question = "Where the qubits and couplers of a chip should idle: which frequencies disturb each other when all are driven, and what each choice costs"
+needs    = "two or more tunable transmons with their flux lines; for ZZ their couplers"
+measured = ["crosstalk", "avoid", "layer"]
