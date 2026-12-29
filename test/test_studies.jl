@@ -4,7 +4,7 @@ using HDF5, LinearAlgebra
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -189,6 +189,120 @@ using HDF5, LinearAlgebra
         @test occursin("a tail is", bad("[-0.02, 130.0]" => "[-0.02, 0.0]"))
         @test occursin("must not be negative", bad("gaps   = [16, 64]" => "gaps = [-4, 16]"))
         @test occursin("[after] first", bad("\"coupler\"]" => "\"readout\"]"))
+    end
+    @testset "idle_points" begin
+        I_ = IdlePoints
+        P, a = I_.Pulse(24.0, 0.6), -0.18
+        E(f) = [0.0, f, 2f + a, 3f + 3.3a]
+        up = [1.0, sqrt(2), sqrt(3)]
+        # its own pulse alone: a pi, all of it; and the frame it is written in
+        U = I_.kick(E(4.8), up, P, 0.0, P, 4.8, a; angles = (pi, 0.0), dt = 0.1)
+        @test abs2(U[2, 1]) > 0.999 && norm(U'U - I) < 1e-6
+        # a weak drive, the qubit at rest: its angle times the pulse's spectrum there, in closed form
+        idle = I_.Pulse(24.0, 0.0)
+        share(x) = sinc(x) / (1 - x^2)
+        for (line, el) in ((1, 1.0), (2, sqrt(2))), det in (0.0, 0.03, -0.048)
+            fd = (line == 1 ? 4.8 : 4.8 + a) - det
+            U = I_.kick(E(4.8), up, idle, 1e-3, P, fd, a; angles = (0.0, pi), dt = 0.1)
+            @test abs(U[line+1, line]) ≈ 1e-3 * el * pi / 2 * abs(share(24det) * (1 - 0.6det / a)) rtol = 0.01
+        end
+        x, y = (I_.disturbance(E(4.8), up, P, 0.15, P, 4.8 - 0.048, a; dt, phases) for (dt, phases) in ((0.5, 6), (0.1, 16)))
+        @test x.error ≈ y.error rtol = 0.05
+        @test I_.disturbance(E(4.8), up, P, 0.0, P, 4.8, a).error == 0
+        # the qubit's own pulse brings a neighbour nearer: more than the kick at rest does
+        rest = I_.lost(I_.kick(E(4.8), up, idle, 0.15, P, 4.752, a; angles = (0.0, pi / 2)), Matrix(1.0I, 4, 4)).error
+        @test x.error > 1.2 * (1 + 3 * 8 / 44) * rest
+
+        dir = copy_case("idle_points", "example")
+        r = result(I_.run_case(dir))
+        k = I_.read_case(dir)
+        dev = k.c.device
+        @test [k.here[e] for e in (:q1, :q2)] ≈ [5.18, 4.67] atol = 1e-9            # [anchor], each qubit alone
+        @test r["set"][1] == "now" && r["f01"][:, 1] ≈ [5.18, 4.67] && issorted(r["total"][2:end])
+        @test all(f -> !(4.635 <= f <= 4.645), r["f01"][2, 2:end]) && isnan(r["held_q2_total"][5])            # [avoid]
+        # the volts put every qubit where the set says
+        for s in 1:size(r["bias"], 2)
+            op = OpPoint(merge(k.c.op.settings, Dict{Symbol,Any}(Symbol(l) => v for (l, v) in zip(r["lines"], r["bias"][:, s]))))
+            @test [I_.own_f01(dev, op, k.c.spec, e) for e in (:q1, :q2)] ≈ r["f01"][:, s] atol = 1e-6
+        end
+        # the CZ stands where the moving member's 1-2 line is the other's 0-1
+        g = I_.parked(k, :q1, r["gate_f01"][1, 1])
+        @test g.E[3] - g.E[2] ≈ 4.67 atol = 1e-6
+        # ZZ: the pair in one model, moved onto its frequencies
+        m = ModelSpec(q1 = Charge(10, 4), q2 = Charge(10, 4), c = Charge(10, 3))
+        at_ = OpPoint(q1_z = 0.0, c_z = 0.26)
+        @test predict(first(anchor(dev, at_, m, Dict(:q1 => 5.18, :q2 => 4.67))), :zz, [:q1, :q2], at_, m) ≈ r["zz"][1, 1] rtol = 1e-4
+        @test abs(r["zz"][1, 2]) <= abs(r["zz"][1, 1]) + 1e-9                        # the best of the biases
+        # the search finds what trying every set finds
+        T = I_.tables(k)
+        @test first(I_.ranked(k, T)[1]) == first(I_.ranked(k, T; limit = 0)[1])
+
+        never = copy_case("idle_points", "example", "q2 = { min = 4.60, max = 4.67, length = 8 }" => "q1 = [4.70, 4.75]\nq2 = [4.67]")
+        @test result(I_.run_case(never))["sets_usable"] == 0                         # q1 below the resonance: no CZ
+        bad(p...) = errmsg(() -> I_.read_case(copy_case("idle_points", "example", p...)))
+        @test occursin("cannot reach", bad("max = 4.67" => "max = 4.80"))
+        @test occursin("three levels", bad("q2 = \"Charge(10, 4)\"" => "q2 = \"Charge(10, 2)\""))
+        @test occursin("missing default", bad("default = 0.1" => "#"))
+        @test occursin("two_in", bad("other  = \"q2\"" => "other = \"q1\""))
+    end
+    @testset "idle_points against a chip" begin
+        # CrossV1, 2026-12-12: q4 idled 12 MHz from q3 and both suffered. A day of benchmarks at four places ended at 4.518 GHz.
+        # Frequencies, pulses and crosstalk as measured there; the study has not seen the benchmarks.
+        root = mktempdir()
+        qubits = ((:q1, 4.38672, -0.1802, 0.757), (:q2, 4.29669, -0.1802, 0.363), (:q3, 4.62798, -0.1764, 0.757), (:q4, 4.640, -0.1754, 0.633), (:q5, 4.24834, -0.1788, 0.455))
+        open(joinpath(mkpath(joinpath(root, "twin")), "design.toml"), "w") do io
+            println(io, "[chip]\nname = \"CrossV1\"")
+            for (q, f, a, _) in qubits
+                Ec, Ej = transmon_from(f, a)
+                println(io, "[elements.$q]\ntype = \"tunable_transmon\"\nEc = $Ec\nEj_max = $Ej\nd = 0.0\nflux_offset = 0.0\nng = 0.0\n[controls.$(q)_z]\ntype = \"flux_line\"\nM = { $q = 1.17 }")
+            end
+        end
+        open(joinpath(root, "task.toml"), "w") do io
+            println(io, "[twin]\npath = \"twin\"\nversion = \"design\"\n[model]")
+            foreach(q -> println(io, q[1], " = \"Charge(12, 4)\""), qubits)
+            println(io, "[qubits]")
+            foreach(q -> println(io, q[1], " = { length = 32, drag = $(q[4]) }"), qubits)
+            println(io, "[candidates]\nq4 = [4.46, 4.49, 4.518, 4.55, 4.592, 4.62, 4.64]\n[crosstalk]\ndefault = 0.0\n\"q2>q5\" = 0.188\n\"q5>q2\" = 0.143\n\"q5>q1\" = 0.055\n",
+                    "\"q2>q4\" = 0.039\n\"q1>q4\" = 0.077\n\"q3>q4\" = 0.16\n\"q4>q3\" = 0.095\n\"q1>q3\" = 0.112")
+        end
+        r = result(IdlePoints.run_case(root))
+        y = Dict(zip(r["held_q4_f01"], r["held_q4_total"]))
+        @test argmin(y) == 4.518
+        @test y[4.64] > y[4.592] > 2 * y[4.518]
+        # 1.83 pulses a Clifford; measured 0.18 to 0.28 % on q2, 0.23 to 0.28 % on q5, 0.29 % on q3 with q4 at 4.592 GHz
+        i = findfirst(==("q2"), r["qubits"]), findfirst(==("q5"), r["qubits"])
+        @test all(e -> 0.15 < 183.3e < 0.3, (r["error"][i[1], 1], r["error"][i[2], 1]))
+    end
+    @testset "a flux line from its measurements" begin
+        Z = CZGate
+        true_ = [(-0.20, 1.5), (-0.05, 14.0), (-0.02, 130.0)]
+        t = collect(0.5:1.0:300)
+        f = Z.step_tails(t, 1.01 .* [Z.response(true_, x) for x in t])
+        @test f.scale ≈ 1.01 rtol = 1e-4
+        @test [x[1] for x in f.tails] ≈ [x[1] for x in true_] rtol = 0.01
+        @test [x[2] for x in f.tails] ≈ [x[2] for x in true_] rtol = 0.01
+        # a filter that knows the line leaves nothing; any other leaves H_line / H_filter, at every s
+        H(tails, s) = 1 + sum(A * s * u / (1 + s * u) for (A, u) in tails; init = 0.0)
+        @test isempty(Z.behind([(-0.05, 14.0)], [(-0.05, 14.0)])) && isempty(Z.behind(true_, true_; together = true))
+        filt = [(-0.0315, 53.8), (0.01, 300.0)]
+        for s in (1e-4, 3e-3, 0.05, 1.0)
+            @test H(Z.behind(true_, filt), s) ≈ H(true_, s) / (H(filt[1:1], s) * H(filt[2:2], s)) rtol = 1e-9
+            @test H(Z.behind(true_, filt; together = true), s) ≈ H(true_, s) / H(filt, s) rtol = 1e-9
+        end
+        run = mktempdir()
+        dir = mkpath(joinpath(run, "analysis", "q2"))
+        h5open(joinpath(dir, "ramsey_cryoscope_plotdata.nc"), "w") do h
+            h["duration"], h["step_response"] = collect(1e-9 .* (1:300)), [Z.response(true_, x - 0.5) for x in 1:300]
+        end
+        write(joinpath(run, "result.json"), """{"fit": {"q2": {"tail_amp_1": 0.0993, "tail_tau_1_ns": 870.0, "tail_amp_2": null, "tail_tau_2_ns": null}}}""")
+        write(joinpath(run, "parameters.json"), """{"pulse_len_ns": 4000}""")
+        t2, y2, target = Z.read_step(run)
+        @test target == "q2" && t2 ≈ t
+        @test Z.step_tails(t2, y2).tails[2][2] ≈ 14.0 rtol = 0.01
+        (A, u), = Z.read_tail(run)
+        # what this tail leaves behind the 4 us pulse is what was read
+        @test Z.arrives(Z.Line(0.0, [(A, u)]), [Z.Pulse1(1.0, 0.0, 4000.0, 0.0)], [4000.2]; dt = 0.5)[1] ≈ 0.0993 rtol = 0.01
+        @test occursin("say which target", errmsg(() -> Z.read_step(run; target = "q7")))
     end
     @testset "readout_pulse_shaping" begin
         r = result(ReadoutPulse.run_case(copy_case("readout_pulse_shaping", "example", "dt        = 0.5" => "dt = 1.0")))

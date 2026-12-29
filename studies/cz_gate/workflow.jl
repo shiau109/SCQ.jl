@@ -128,6 +128,7 @@ end
 height(t, T, edge) = t < edge ? (1 - cos(pi * t / edge)) / 2 : t > T - edge ? (1 - cos(pi * (T - t) / edge)) / 2 : 1.0
 
 include("lines.jl")
+include("measured.jl")
 
 """
     pulse_pair(k, dev, idle, q, c; dt) -> (; phase, kept, own_moving, own_other, kept_moving, kept_other)

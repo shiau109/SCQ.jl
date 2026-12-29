@@ -44,6 +44,14 @@ julia         studies/cz_gate/export.jl <case-dir>
 | `[counter]` | `ratio`, `length`, `edge`: a pulse of `-ratio` times the gate's, played with the gate from then on |
 | `[scan]` | `ratios`, `lengths`, `edge`: counter pulses to compare |
 
+From a cryoscope run of SCQO, ready to paste (`measured.jl`; three exponentials, and the filter you will use in front):
+
+```powershell
+julia studies/cz_gate/lines_from_run.jl <run folder> --filter "-0.0315,53.8"
+```
+
+`--tail <run folder>` adds the slow end from a `qubit_ramsey_flux_tail` run, which a cryoscope's window is too short to see.
+
 A tail is SCQO's: a step comes out as `1 + sum(A exp(-t/tau))`, so A < 0 is a line that is slow and leaves flux of the same
 sign behind a pulse. Give what is left BEHIND the filter in use. Two exponentials are too few for a line that creeps from 2 to
 200 ns: on 2X2Q they missed the memory at gaps of 16 to 48 ns, three showed it.

@@ -1,0 +1,45 @@
+# Two coupled qubits: where should the lower one idle, so that both can be driven at once, with little ZZ, and the CZ
+# stays within reach?
+[twin]
+path    = "../../../devices/pair_with_coupler"
+version = "design"
+
+[model]                   # the qubits only, each modelled alone; three levels or more
+q1 = "Charge(10, 4)"
+q2 = "Charge(10, 4)"
+
+[at]                      # the standing biases (V); a line left out is at 0
+q1_z = 0.0
+c_z  = 0.26
+
+[anchor]                  # optional: the f01 measured today, GHz, at [at]
+q1 = 5.18
+q2 = 4.67
+
+[qubits]                  # their single-qubit pulses: ns, and the DRAG coefficient (1 = 1/alpha; default 0.5)
+q1 = { length = 24, drag = 0.7 }
+q2 = { length = 24, drag = 0.7 }
+
+[candidates]              # f01 (GHz) to choose from; a qubit left out stays where it is
+q2 = { min = 4.60, max = 4.67, length = 8 }
+
+[crosstalk]               # how strongly a qubit's drive turns another one, over how strongly it turns its own
+default = 0.1             # for every pair not given
+"q1>q2" = 0.15
+
+[avoid]                   # optional: f01 (GHz) not to idle or stop at: a defect, a dip of T1, a jumping frequency
+q2 = [[4.635, 4.645]]
+
+[layer]                   # optional
+flux_noise = 1.0e-4       # Phi0 rms, slow: 1 / (sqrt(2) pi T2* |df01/dflux|) from a T2* off the apex
+
+[[pair]]                  # optional: coupled pairs, for their ZZ
+between = ["q1", "q2"]
+coupler = "c"
+model   = "Charge(10, 3)"
+biases  = { min = 0.20, max = 0.30, length = 6 }      # V to choose from; left out: where [at] puts it
+
+[[gate]]                  # optional: the CZs to be made; a set that puts one out of reach is dropped
+moving = "q1"
+other  = "q2"
+clear  = 0.015            # GHz to keep from the lines of every other qubit

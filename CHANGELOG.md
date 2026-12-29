@@ -7,6 +7,11 @@ Versions follow `Project.toml`. While the major number is 0, a new minor number 
 - `cz_gate` takes the flux lines as they are (`[lines]`: delay and tails): how well the delay must be right, how a gate changes
   after another one (`[after]`), and which pulse of the opposite sign behind the gate takes that away (`[scan]`, `[counter]`).
   `[gate] coupler_edge` gives the coupler an edge of its own. A task without these sections gives the numbers it gave before.
+- `studies/cz_gate/lines_from_run.jl` turns a cryoscope run of SCQO into the `tails` of `[lines]`, behind the filter you name.
+- New study `idle_points`: where the qubits and couplers of a chip should idle, from the frequencies, the drive crosstalk, the ZZ
+  and the CZs to be made.
+- `open_case(dir; together = false)`: `[anchor]` moves every element in a model of its own, for a study that never models a whole
+  chip at once.
 
 ## 0.3.0 (2026-12-28)
 
