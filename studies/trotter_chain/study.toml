@@ -1,0 +1,4 @@
+module   = "TrotterChain"
+title    = "Trotter chain with a parametric reset"
+question = "What a chain source -> relay -> sink does when the relay is emptied into its resonator after every step"
+needs    = "three transmons in a row (the middle one tunable), the resonator of the middle one with its kappa, and T1, Tphi"

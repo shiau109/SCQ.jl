@@ -10,6 +10,8 @@ Versions follow `Project.toml`. While the major number is 0, a new minor number 
 - `studies/cz_gate/lines_from_run.jl` turns a cryoscope run of SCQO into the `tails` of `[lines]`, behind the filter you name.
 - New study `idle_points`: where the qubits and couplers of a chip should idle, from the frequencies, the drive crosstalk, the ZZ
   and the CZs to be made.
+- New study `trotter_chain`: a chain source -> relay -> sink whose relay is emptied into its resonator after every step. What the
+  reset leaves, and what then flows back into the source, follow from the tone, the resonator and the timing.
 - `open_case(dir; together = false)`: `[anchor]` moves every element in a model of its own, for a study that never models a whole
   chip at once.
 

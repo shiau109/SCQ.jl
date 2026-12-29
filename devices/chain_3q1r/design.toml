@@ -1,0 +1,60 @@
+# Three tunable transmons in a chain and the readout resonator of the middle one. For the trotter_chain study.
+# kappa is large and T1 short on purpose: the resonator then empties within a step, and the losses show.
+
+[chip]
+name = "chain_3q1r"
+
+[elements.q1]
+type        = "tunable_transmon"
+Ec          = 0.165
+Ej_max      = 15.8
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 15, unit = "us" }
+Tphi        = { value = 60, unit = "us" }
+
+[elements.q3]
+type        = "tunable_transmon"
+Ec          = 0.162
+Ej_max      = 17.8
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 25, unit = "us" }
+Tphi        = { value = 60, unit = "us" }
+
+[elements.q5]
+type        = "tunable_transmon"
+Ec          = 0.163
+Ej_max      = 15.0
+d           = 0.0
+flux_offset = 0.0
+ng          = 0.0
+T1          = { value = 25, unit = "us" }
+Tphi        = { value = 60, unit = "us" }
+
+[elements.r3]
+type      = "resonator"
+f         = 5.75
+kappa_int = 0.0
+kappa_ext = { value = 5.0, unit = "MHz" }
+
+[couplings.q1_q3]            # switched: the study sets its strength from the angle of the swap
+type    = "capacitive"
+between = ["q1", "q3"]
+g       = 0.002
+
+[couplings.q3_q5]            # switched
+type    = "capacitive"
+between = ["q3", "q5"]
+g       = 0.001
+
+[couplings.q3_r3]
+type    = "capacitive"
+between = ["q3", "r3"]
+g       = 0.075
+
+[controls.q3_z]
+type = "flux_line"
+M    = { q3 = 1.0 }

@@ -9,6 +9,7 @@ chip's reports, in `scq-reports/reports/<chip>/twin/`; a task names either one b
 | `paper_q1`, `paper_q2` | a fixed transmon and its readout resonator (MIST paper runs) | `mist`, `floquet_hybridization`, `qr_coupling`, `readout_pulse_shaping`, `transmon_spectrum` |
 | `two_transmon` | a tunable and a fixed transmon, coupled | `qq_coupling` |
 | `star_3q1r` | three tunable transmons around a hub, and a resonator | `transfer` |
+| `chain_3q1r` | three tunable transmons in a row and the resonator of the middle one | `trotter_chain` |
 | `two_qubit_coupler` | two fixed transmons and a tunable coupler | `transfer` |
 | `flux_qubit_resonator` | a tunable transmon below a resonator | `transfer` |
 
