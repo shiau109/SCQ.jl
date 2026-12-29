@@ -126,6 +126,70 @@ using HDF5, LinearAlgebra
         far = copy_case("cz_gate", "example", "[0.0, 0.25]" => "[0.0, 0.05]")
         @test occursin("do not cross", errmsg(() -> CZGate.run_case(far)))
     end
+    @testset "cz_gate on real lines" begin
+        Z = CZGate
+        dir = copy_case("cz_gate", "example_lines")
+        k = Z.read_case(dir)
+        dev, idle = k.c.device, Z.pulsed(k, k.c.device, 0.0, 0.0)
+
+        # one tail against its closed form, during a square pulse of 48 ns and after it, on a line 3 ns late
+        A, tau, T = -0.1, 40.0, 48.0
+        l, one_ = Z.Line(3.0, [(A, tau)]), Z.Pulse1(1.0, 0.0, T, 0.0)
+        @test Z.arrives(l, [one_], [2.9, 23.0, 71.0]) ≈ [0, 1 + A * exp(-20 / tau), A * (exp(-68 / tau) - exp(-20 / tau))] atol = 2e-4
+        # the counter pulse that leaves no flux of this tail; a slow tail wants equal areas
+        cancel(L, u) = (1 - exp(-T / u)) * exp(-L / u) / (1 - exp(-L / u))
+        for u in (40.0, 4000.0)
+            y = Z.arrives(Z.Line(0.0, [(A, u)]), [one_, Z.Pulse1(-cancel(24.0, u), T, 24.0, 0.0)], [80.0, 150.0])
+            @test maximum(abs, y) < 2e-4
+        end
+        @test cancel(24.0, 4000.0) ≈ T / 24 rtol = 0.02
+
+        r = result(Z.run_case(dir))
+        q, c = r["gate"]
+        @test r["gate_kept"] > 0.98 && size(r["after_own_moving"]) == (4, 2) && size(r["scan_own"]) == (2, 3, 2, 2)
+        # the moving member rises slowly, so a coupler pulse at the same time as its own comes too early
+        @test r["delay_kept"][1] < r["delay_kept"][2] - 0.05
+        r0 = result(Z.run_case(copy_case("cz_gate", "example")))
+        @test abs(q) > 1.01 * abs(r0["gate"][1])                    # and it has not arrived in full by then
+
+        # the same pulses, as they arrive, through the Schrodinger equation of SCQ.Dynamics
+        t0, t1 = Z.opens(k), Z.closes(k)
+        ts = collect(t0:0.05:t1)
+        s = Schedule()
+        for (e, m, y) in ((:q1, 1.1, Z.arrives(k.mline, Z.gate_pulses(k, q), ts)), (:c, 1.3, Z.arrives(k.cline_, Z.coupler_pulses(k, c), ts)))
+            modulate!(s, e, t -> (x = clamp((t - t0) / 0.05 + 1, 1, length(ts) - 1e-9); i = floor(Int, x); m * (y[i] + (x - i) * (y[i+1] - y[i]))))
+        end
+        m = time_model(dev, k.op, k.spec, s, t0:0.5:t1)
+        sp = diagonalize(m.sys)
+        a = map((Dict{Symbol,Int}(), Dict(:q2 => 1), Dict(:q1 => 1), Dict(:q1 => 1, :q2 => 1))) do lv
+            psi = evolve(m, lv, t0:0.5:t1; observables = [one(zeros(36, 36))], save_at = [t1], dressed = true).states[1]
+            dot(sp.V[:, dressed_index(sp, lv)[1]], psi[:, 1]) * cis(2pi * dressed_energy(sp, lv) * (t1 - t0))
+        end
+        @test abs2(a[4]) ≈ r["gate_kept"] atol = 3e-3
+        @test abs(rem2pi(angle(a[4] * a[1] / (a[2] * a[3])) - r["gate_phase"], RoundNearest)) < 0.03
+
+        # the extra own phase is the extra frequency the flux left behind gives the bare transmon, to first order
+        f(v) = predict(dev, :f01, :q1, OpPoint(merge(k.op.settings, Dict{Symbol,Any}(:q1_z => v))), ModelSpec(q1 = Charge(10, 3)))
+        gap, dt = 16.0, 0.25
+        at(p) = Z.arrives(k.mline, p, t0:dt:t1)
+        before, gate = Z.gate_pulses(k, q; start = -(k.length + gap)), Z.gate_pulses(k, q)
+        extra = -2pi * dt * sum(f(x + y) - f(x) - f(y) + f(0.0) for (x, y) in zip(at(before), at(gate)))
+        @test extra > 0.05
+        @test Z.after(k, dev, idle, q, c, gap; kind = "qubit").own_moving ≈ extra rtol = 0.1
+        ideal = merge(k, (; mline = Z.IDEAL, cline_ = Z.IDEAL, settle = 0.0))
+        @test maximum(abs, Z.after(ideal, dev, idle, r0["gate"]..., gap; kind = "qubit")[(:own_moving, :own_other, :phase)]) < 1e-3
+
+        # a counter pulse only adds phase: it takes the memory away and leaves the gate as it was
+        with = result(Z.run_case(copy_case("cz_gate", "example_lines", "# [counter]" => "[counter]", "# ratio  = 0.7" => "ratio  = 0.7",
+                                           "# length = 24" => "length = 24", "# edge   = 2" => "edge   = 2", "delays  =" => "#")))
+        @test maximum(abs, with["after_own_moving"][2, :]) < 0.4 * maximum(abs, r["after_own_moving"][2, :])
+        @test abs(with["gate_kept"] - r["gate_kept"]) < 5e-3 && abs(abs(with["gate_phase"]) - pi) < 0.05
+
+        bad(p...) = errmsg(() -> Z.read_case(copy_case("cz_gate", "example_lines", p...)))
+        @test occursin("a tail is", bad("[-0.02, 130.0]" => "[-0.02, 0.0]"))
+        @test occursin("must not be negative", bad("gaps   = [16, 64]" => "gaps = [-4, 16]"))
+        @test occursin("[after] first", bad("\"coupler\"]" => "\"readout\"]"))
+    end
     @testset "readout_pulse_shaping" begin
         r = result(ReadoutPulse.run_case(copy_case("readout_pulse_shaping", "example", "dt        = 0.5" => "dt = 1.0")))
         @test maximum(r["field_re"][1, :] .^ 2 .+ r["field_im"][1, :] .^ 2) ≈ 2218.55 rtol = 1e-5    # SCQ.jl 712a1b3
