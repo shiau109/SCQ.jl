@@ -1,6 +1,6 @@
 name = "SCQ"
 uuid = "fb80ccea-a042-4f3b-a62f-7a4ddc324bd3"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["shiau109 <shiau109@gmail.com>"]
 
 [workspace]

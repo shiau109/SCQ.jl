@@ -1,6 +1,6 @@
 name = "SCQWeb"
 uuid = "01c66bf7-9e3b-424e-af85-5ff602de8d74"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["shiau109 <shiau109@gmail.com>"]
 
 [deps]
