@@ -16,6 +16,7 @@ end
 _study_names() = [s for s in readdir(STUDIES_DIR) if isfile(joinpath(STUDIES_DIR, s, "study.toml"))]
 
 const STUDIES = Dict{String,Study}()
+include_dependency(STUDIES_DIR)        # its list of folders: a study that is added later must not be missing from a cached build
 
 for s in _study_names()
     include_dependency(joinpath(STUDIES_DIR, s, "study.toml"))
