@@ -8,6 +8,9 @@ Versions follow `Project.toml`. While the major number is 0, a new minor number 
   after another one (`[after]`), and which pulse of the opposite sign behind the gate takes that away (`[scan]`, `[counter]`).
   `[gate] coupler_edge` gives the coupler an edge of its own. A task without these sections gives the numbers it gave before.
 - `studies/cz_gate/lines_from_run.jl` turns a cryoscope run of SCQO into the `tails` of `[lines]`, behind the filter you name.
+- `cz_gate` says what a benchmark of the gate should read (`[circuits]`): the error per Clifford in random circuits from T1, T2,
+  slow noise, the memory of the flux lines, lost |11> and the single-qubit pulses, what removing each would save, and the
+  virtual Zs that circuits want. `[scan]` then ranks counter pulses by that error, their time counted.
 - New study `idle_points`: where the qubits and couplers of a chip should idle, from the frequencies, the drive crosstalk, the ZZ
   and the CZs to be made.
 - `open_case(dir; together = false)`: `[anchor]` moves every element in a model of its own, for a study that never models a whole

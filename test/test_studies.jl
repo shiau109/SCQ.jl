@@ -190,6 +190,76 @@ using HDF5, LinearAlgebra
         @test occursin("must not be negative", bad("gaps   = [16, 64]" => "gaps = [-4, 16]"))
         @test occursin("[after] first", bad("\"coupler\"]" => "\"readout\"]"))
     end
+    @testset "cz_gate in random circuits" begin
+        Z = CZGate
+        g = Z.group()
+        # the numbers of SCQO's _clifford2q, which has the same gate set and the same rule for the shortest decomposition
+        @test length(g.layers) == 11520 && sum(count(==(Z.CZ), l) for l in g.layers) / 11520 == 1.5
+        @test sum(count(!=(Z.CZ), l) for l in g.layers) / 11520 ≈ 3.1219618 atol = 1e-7
+        depths = [1, 2, 4, 6, 8, 12, 16, 24, 32]
+        circuits = Z.random_circuits(depths, 40)
+        product(ls) = foldl((U, l) -> Z.unitary(l) * U, ls; init = Matrix{ComplexF64}(I, 4, 4))
+        @test all(abs(product(l)[1, 1]) ≈ 1 for c in circuits for l in c)
+        @test circuits[1] == Z.random_circuits(depths, 1)[1] != Z.random_circuits(depths, 1; seed = 2)[1]
+
+        still = (; slot = 48.0, kept = 1.0, gap = [0.0], change = zeros(3, 1), left_q = [0.0], left_c = [0.0], shift = (x, y) -> zeros(3), settle = 0.0, slope = 0.0, zz = 0.0)
+        N = Z.NOTHING_ELSE
+        epc(gate, x; kw...) = Z.budget(gate, (; pulse = 28.0, suffers = merge(N, x), depths, sequences = 40, draws = 4, seed = 1, kw...); circuits)
+        @test epc(still, (;)).epc ≈ 0 atol = 1e-6
+        # T1 and T2: the average error of two idling qubits, to first order
+        t1, t2 = (30e3, 40e3), (20e3, 30e3)
+        b = epc(still, (; t1, t2))
+        @test b.epc ≈ b.clifford * sum(1 ./ (5 .* t1) .+ 2 ./ (5 .* t2)) rtol = 0.03
+        @test b.epc == b.floor
+        @test b.alone[1] + b.alone[2] ≈ b.epc rtol = 0.02
+        # |11> lost: a quarter of it for each gate; pulses: 6/5 of a single-qubit error for each pulse played
+        @test epc(merge(still, (; kept = 0.99)), (; loss = true)).epc ≈ b.gates * 0.01 / 4 rtol = 0.03
+        played(m) = sum(count(l -> l != Z.CZ && l[m] != 0, c[end]) for c in circuits) / (40 * 33)
+        @test epc(still, (; excess = (2e-3, 1e-3))).epc ≈ 1.2 * (2e-3 * played(1) + 1e-3 * played(2)) rtol = 0.03
+        # a phase that only a gate close behind another gets: the virtual Z takes the mean of it, the rest stays
+        near = merge(still, (; left_q = zeros(3), left_c = zeros(3), gap = [0.0, 30.0, 31.0], change = [0.0 0.0 0.0; 0.4 0.4 0.0; 0.4 0.4 0.0]))
+        b = epc(near, (; lines = true))
+        @test b.vz[1] < -0.05 && abs(b.vz[2]) < 0.03 && b.epc_isolated > 1.2 * b.epc > 0
+        # noise in a Ramsey of the moving member, three pulses long: echo decay and slow decay in closed form
+        ramsey = [[[(1, 0), (0, 5), (0, 5), (2, 0)]]]
+        clocks = [[Z.clocked(still, l, 200.0) for l in c] for c in ramsey]
+        left(x; draws = 1) = Z.survival(still, ramsey, clocks, merge(N, x), (0.0, 0.0); pulse = 200.0, draws, seed = 1)[1]
+        @test left((; t2 = (3000.0, Inf))) ≈ (1 + exp(-600 / 3000)) / 2 rtol = 1e-9
+        @test left((; slow = (1 / 900, 0.0)); draws = 4000) ≈ (1 + exp(-(600 / 900)^2)) / 2 rtol = 0.01
+        @test Z.limit(28.0, 30e3, 20e3) ≈ 28 / 180e3 + 28 / 60e3 rtol = 2e-3
+        @test [Z.percent(x) for x in (0.02, 0.0304, -0.0012, -1e-6)] == ["2.00", "3.04", "-0.12", "0.00"]
+
+        # the phases that are added up gate by gate are those of the whole string of pulses played at once, off the apex too
+        dir = copy_case("cz_gate", "example_circuits", "q1_z = 0.0" => "q1_z = 0.06", "q1 = 5.18" => "")
+        k = Z.read_case(dir)
+        dev = k.c.device
+        idle = Z.pulsed(k, dev, 0.0, 0.0)
+        q, c = 0.0907, -0.2093
+        h = Z.in_circuits(k, dev, idle, q, c)
+        layers = [Z.CZ, (0, 1), Z.CZ, Z.CZ, (0, 1), (0, 1), (0, 1), Z.CZ, (0, 1), (0, 1)]
+        clock = Z.clocked(h, layers, 30.0)
+        begins = [sum(clock.time[1:n-1]) for n in eachindex(layers) if layers[n] == Z.CZ]
+        string_ = Z.play(k, dev, idle, reduce(vcat, [Z.gate_pulses(k, q; start = t) for t in begins]),
+                         reduce(vcat, [Z.coupler_pulses(k, c; start = t) for t in begins]), Z.opens(k), sum(clock.time))
+        alone = Z.one_gate(k, dev, idle, q, c)
+        apart(a) = a[2:3] .- a[1]
+        added = vec(sum(clock.phase; dims = 2))
+        @test abs(added[2]) > 0.5                                       # off its apex the idle member is turned as well
+        @test abs.(Z.turn.(apart(string_.angle) .- length(begins) .* apart(alone.angle) .- added[1:2])) ≈ [0, 0] atol = 0.04
+
+        run = copy_case("cz_gate", "example_circuits", "points  = 9" => "points = 7", "# measured  = [0.021, 0.001]" => "measured = [0.05, 0.001]")
+        r = result(Z.run_case(run))
+        @test r["circuit_floor"] < r["circuit_epc"][1] < r["circuit_epc_isolated_z"] && r["circuit_measured"] == [0.05, 0.001]
+        @test all(r["circuit_without"] .< r["circuit_epc"][1] + 1e-4) && Set(r["circuit_cause"]) == Set(["t1", "t2", "slow", "flux", "lines", "loss", "excess", "zz"])
+        @test r["scan_epc"][1, 1] == r["scan_epc"][2, 1] ≈ r["circuit_epc"][1]
+        @test minimum(r["scan_epc"][:, 2]) < 0.7 * r["scan_epc"][1, 1]
+        bad(p...) = errmsg(() -> Z.read_case(copy_case("cz_gate", "example_circuits", p...)))
+        @test occursin("longer than 2 t1", bad("t2          = { q1 = 20000" => "t2          = { q1 = 70000"))
+        @test occursin("missing q2", bad("t1          = { q1 = 30000, q2 = 40000 }" => "t1 = { q1 = 30000 }"))
+        @test occursin("t2star", bad("t2star      = { q1 = 8000" => "t2star      = { q1 = 28000"))
+        @test occursin("share", bad("# measured  = [0.021, 0.001]" => "measured = 2.1"))
+        @test occursin("unknown key", bad("# t1_gate " => "t1_gates "))
+    end
     @testset "idle_points" begin
         I_ = IdlePoints
         P, a = I_.Pulse(24.0, 0.6), -0.18

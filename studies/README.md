@@ -16,7 +16,7 @@ julia         studies/<study>/export.jl [<case-dir>]     # writes <case-dir>/out
 | `qq_coupling` | ZZ and exchange shift while one transmon is tuned | two coupled transmons, one tunable |
 | `transfer` | where an excitation goes while couplings are switched, qubits are tuned, or a flux is modulated | any network; what moves must be a tunable transmon |
 | `idle_points` | where the qubits and couplers of a chip should idle: which frequencies disturb each other when all are driven, and which CZs stay within reach | two or more tunable transmons with their flux lines; for ZZ their couplers |
-| `cz_gate` | where a flux-activated CZ sits, its uncertainty, the amplitudes to start tuning from, and what late or slow flux lines do to it | two tunable transmons, a tunable coupler, their flux lines |
+| `cz_gate` | where a flux-activated CZ sits, its uncertainty, the amplitudes to start tuning from, what late or slow flux lines do to it, and which causes make its error in random circuits | two tunable transmons, a tunable coupler, their flux lines |
 | `readout_pulse_shaping` | the resonator field under a shaped pulse, for the qubit in 0 and 1 | a transmon, a resonator with kappa, a drive line |
 | `floquet_hybridization` | quasienergies of a driven transmon and how strongly 0 and 1 hybridize | a transmon |
 | `mist` | measurement-induced state transitions: populations of the Floquet modes during a readout | a transmon, a resonator with kappa, their coupling |

@@ -128,6 +128,8 @@ end
 height(t, T, edge) = t < edge ? (1 - cos(pi * t / edge)) / 2 : t > T - edge ? (1 - cos(pi * (T - t) / edge)) / 2 : 1.0
 
 include("lines.jl")
+include("clifford.jl")
+include("circuits.jl")
 include("measured.jl")
 
 """
@@ -205,7 +207,7 @@ function not_negative(x, where)
 end
 
 function read_case(dir)
-    c = open_case(dir; sections = ("gate", "search", "map", "spread", "lines", "counter", "after", "scan"))
+    c = open_case(dir; sections = ("gate", "search", "map", "spread", "lines", "counter", "after", "scan", "circuits"))
     g = section(c, "gate"; required = ("moving", "other", "coupler", "length", "edge"),
                 optional = ("moving_line", "coupler_line", "two_in", "coupler_edge"))
     moving, other, coupler = (task_element(c, g[k], "[gate] $k") for k in ("moving", "other", "coupler"))
@@ -246,7 +248,9 @@ function read_case(dir)
     m = merge(Dict("moving" => 0.006, "coupler" => 0.03, "points" => 25), section(c, "map"; optional = ("moving", "coupler", "points")))
     m["points"] >= 5 || throw(ArgumentError("[map] points must be at least 5"))
     sp = merge(Dict("draws" => 48, "seed" => 1), section(c, "spread"; optional = ("draws", "seed")))
-    return (; c, spec = c.spec, op = c.op, moving, other, coupler, two, qline = line_of(c.device, moving, get(g, "moving_line", nothing)),
+    qline = line_of(c.device, moving, get(g, "moving_line", nothing))
+    circuits = read_circuits(c, moving, other, qline)
+    return (; c, spec = c.spec, op = c.op, moving, other, coupler, two, qline, circuits,
             cline = line_of(c.device, coupler, get(g, "coupler_line", nothing)), length = Float64(g["length"]),
             edge = Float64(g["edge"]), cedge, mline, cline_, settle, delays, counter, after, scan, window, search = axis(s["coupler"], "[search] coupler"), map = m, spread = sp)
 end
@@ -365,6 +369,7 @@ function run_case(dir)
     b.edge && println("  WARNING: that point is on the edge of the map; widen [map]")
 
     more = line_effects(k, dev, idle, b.q, b.c, g)
+    k.circuits === nothing || merge!(more, circuit_effects(k, dev, idle, b.q, b.c))
 
     f_there, near = passed(k, dev, b.q)
     cs = range(square[2] - k.map["coupler"], square[2] + k.map["coupler"]; length = k.map["points"])
