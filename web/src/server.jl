@@ -83,7 +83,7 @@ function _studies(data)
         r = read_record(joinpath(data, id))
         r["status"] == "done" && haskey(r, "seconds") && push!(get!(times, r["study"], Float64[]), r["seconds"])
     end
-    order = ["bias_sweep", "transmon_spectrum", "qr_coupling", "qq_coupling", "idle_points", "cz_gate", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist"]
+    order = ["bias_sweep", "transmon_spectrum", "qr_coupling", "qq_coupling", "idle_points", "cz_gate", "transfer", "readout_pulse_shaping", "readout_neighbours", "floquet_hybridization", "mist"]
     rank(s) = something(findfirst(==(s.name), order), length(order) + 1)
     return [Dict("name" => s.name, "title" => s.title, "question" => s.question, "needs" => s.needs, "measured" => s.measured,
                  "examples" => [Dict("name" => n, "about" => headline(read(f, String))) for (n, f) in examples(s.name)],

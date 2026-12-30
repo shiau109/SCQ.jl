@@ -1,0 +1,5 @@
+module   = "ReadoutNeighbours"
+title    = "Readout and the neighbours"
+question = "What reading one qubit does to the phase of the others on the same feedline, and which pulse edges avoid it"
+needs    = "two or more transmons, each with a resonator with kappa"
+measured = ["field"]

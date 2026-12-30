@@ -11,6 +11,7 @@ chip's reports, in `scq-reports/reports/<chip>/twin/`; a task names either one b
 | `star_3q1r` | three tunable transmons around a hub, and a resonator | `transfer` |
 | `chain_3q1r` | three tunable transmons in a row and the resonator of the middle one | `trotter_chain` |
 | `two_qubit_coupler` | two fixed transmons and a tunable coupler | `transfer` |
+| `feedline_3q3r` | three fixed transmons, each with its own readout resonator | `readout_neighbours` |
 | `flux_qubit_resonator` | a tunable transmon below a resonator | `transfer` |
 
 All values are in GHz and ns. The old `devices_config/` files held angular frequencies (rad/ns)

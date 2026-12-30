@@ -1,10 +1,11 @@
 using HDF5, LinearAlgebra
+using QuantumToolbox: tensor, destroy, qeye, basis, projection, mesolve, QobjEvo
 
 # Every study runs on a small version of its bundled example, in a temporary directory, through the
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points", "trotter_chain")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points", "trotter_chain", "readout_neighbours")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -418,6 +419,79 @@ using HDF5, LinearAlgebra
     @testset "readout_pulse_shaping" begin
         r = result(ReadoutPulse.run_case(copy_case("readout_pulse_shaping", "example", "dt        = 0.5" => "dt = 1.0")))
         @test maximum(r["field_re"][1, :] .^ 2 .+ r["field_im"][1, :] .^ 2) ≈ 2218.55 rtol = 1e-5    # SCQ.jl 712a1b3
+    end
+    @testset "readout_neighbours" begin
+        N = ReadoutNeighbours
+        # the coherence of the qubit against a master equation of qubit, resonator and filter
+        function master(r, tone, b, shape, stop, dims)
+            on(i, x) = tensor((j == i ? x : qeye(d) for (j, d) in enumerate(dims))...)
+            a, w = on(2, destroy(dims[2])), 2pi
+            H0 = w * ((r.f0 - tone) * on(1, projection(2, 0, 0)) + (r.f1 - tone) * on(1, projection(2, 1, 1))) * a' * a
+            out, width = a, r.kappa
+            if r.filter !== nothing
+                out, p = on(3, destroy(dims[3])), r.filter
+                H0 += w * (p.freq - tone) * out' * out + w * p.j * (a' * out + a * out')
+                width = p.kappa
+            end
+            g = sqrt(w * width)
+            H = QobjEvo((H0, (im * (out' - out), (p, t) -> g * b * N.height(shape, t))))
+            psi = tensor((basis(2, 0) + basis(2, 1)) / sqrt(2), (basis(d, 0) for d in dims[2:end])...)
+            s = on(1, basis(2, 1) * basis(2, 0)')
+            return 2mesolve(H, psi, [0, stop], [g * out]; e_ops = [s], progress_bar = Val(false), reltol = 1e-8, abstol = 1e-10, tstops = collect(0:1.0:stop)).expect[1, end]
+        end
+        shape = N.Shape(length = 40.0, edge = 2.0, ringup = 8.0, ringup_ratio = 0.5)
+        p = (freq = 6.015, kappa = 0.03, j = 0.008)
+        for (r, b, dims) in ((N.Resonator(6.03, 6.026, 0.004, 0.0, nothing), 0.8, (2, 9)), (N.Resonator(6.03, 6.026, N.resonance(6.03, p)[2], 0.0, p), 0.35, (2, 5, 9)))
+            d = N.disturb(r, 6.0, b, shape; stop = 100.0)
+            @test abs(d.coherence - master(r, 6.0, b, shape, 100.0, dims)) < 5e-4
+            @test abs(d.coherence) < 0.99
+        end
+
+        # a resonator seen at f behind its filter; a filter much wider than everything is a line width of 4 j^2 / kappa
+        x = N.behind_filter(6.03, p)
+        @test N.resonance(x, p)[1] ≈ 6.03 atol = 1e-10
+        wide = (freq = 6.03, kappa = 1.0, j = 0.03)
+        @test N.resonance(6.03, wide)[2] ≈ 4 * 0.03^2 rtol = 0.01
+        one_, two = N.Resonator(6.03, 6.029, 0.0036, 0.0, nothing), N.Resonator(6.03, 6.029, 0.0036, 0.0, wide)
+        plain = N.Shape(length = 280.0, edge = 1.0)
+        flip(r, b, s; kw...) = N.flipped(N.disturb(r, 5.94, b, s; stop = 580.0, kw...))
+        @test flip(one_, 1.0, plain) ≈ flip(two, 1.0, plain) rtol = 0.1
+
+        # photons: the steady field of a tone, in closed form
+        b = N.wave(one_, 6.03, 50.0)
+        @test 4b^2 / (2pi * 0.0036) ≈ 50
+        @test N.disturb(one_, 6.03, b, N.Shape(length = 2000.0); stop = 1990.0).left ≈ 50 rtol = 1e-3
+        # a flip grows as the power, and the two halves of an edge cancel 1/(2 d) apart
+        @test flip(one_, sqrt(2), plain) ≈ 2flip(one_, 1.0, plain) rtol = 0.02
+        step(t) = N.Shape(length = 280.0, edge = 1.0, ringup = t, ringdown = t, ringup_ratio = 0.5, ringdown_ratio = 0.5)
+        @test flip(one_, 1.0, step(1 / 0.18)) < 0.02 * flip(one_, 1.0, plain)
+        @test flip(one_, 1.0, step(2 / 0.18)) > 0.8 * flip(one_, 1.0, plain)
+        @test N.cancelling(-0.09, 20.0) ≈ [0.5 / 0.09, 1.5 / 0.09]
+        # x180s in the middle of the pulse and half a window later take the phase back, not the flips
+        d, e = (N.disturb(one_, 5.94, 2.0, plain; stop = 580.0, flips) for flips in ((), (140.0, 430.0)))
+        @test abs(angle(d.coherence)) > max(0.1, 50 * abs(angle(e.coherence)))
+        @test N.flipped(e) ≈ N.flipped(d) rtol = 0.2
+        @test N.height(step(16.0), 8.0) == N.height(step(16.0), 272.0) == 0.5 && N.height(step(16.0), 100.0) == 1 && N.height(step(16.0), 280.0) == 0
+
+        dir = copy_case("readout_neighbours", "example")
+        r = result(N.run_case(dir))
+        @test r["neighbour"] == ["q2", "q3"] && r["photons"] ≈ 50
+        @test r["flip_x180"][1] > 10 * minimum(maximum(r["scan_flip"]; dims = 1)) && r["wave"][2] == 1
+        # with a calibration of both, the wave at r2: 80 photons at -33 dBm there, 100 at -30 dBm at r1
+        k = N.read_case(dir)
+        r1, r2 = N.resonator_of(k.c, :q1, :r1), N.resonator_of(k.c, :q2, :r2)
+        @test r["wave"][1] ≈ (N.wave(r2[1], 6.1946, 80.0)^2 / 10^-3.3) / (N.wave(r1[1], 6.1043, 100.0)^2 / 10^-3)
+        # the same by power: 3 dB more than the calibration
+        r = result(N.run_case(copy_case("readout_neighbours", "example", "photons   = 50 " => "dbm = -26.9897\nfreq = 6.1043 ")))
+        @test r["photons"] ≈ 200 rtol = 1e-4
+        bad(p...) = errmsg(() -> N.read_case(copy_case("readout_neighbours", "example", p...)))
+        @test occursin("either photons or dbm", bad("photons   = 50 " => "photons = 50\ndbm = -30 "))
+        @test occursin("needs [field.r1] calibration", bad("photons   = 50 " => "dbm = -30 ", "[field.r1] " => "[field.r3] "))
+        @test occursin("twice", bad("q3 = \"r3\"" => "q3 = \"r1\"", ))
+        @test occursin("do not use", bad("[field.r2]" => "[field.r9]"))
+        @test occursin("do not fit", bad("length = 280" => "length = 1"))
+        both_ = copy_case("readout_neighbours", "example", "chi         = 1.0e-3" => "kappa = 0.004\nchi = 1.0e-3")
+        @test occursin("kappa or filter", errmsg(() -> N.run_case(both_)))
     end
     @testset "floquet_hybridization" begin
         dir = copy_case("floquet_hybridization", "example", "amp_step  = 0.04" => "amp_step = 0.12")
