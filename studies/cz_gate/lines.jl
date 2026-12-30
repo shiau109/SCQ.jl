@@ -70,16 +70,17 @@ delivered(k, l::Line) = arrives(l, [Pulse1(1.0, 0.0, k.length, 0.0)], [l.delay +
 whole(k, counter = k.counter) = k.length + (counter === nothing ? 0.0 : counter.length)
 
 """
-    play(k, dev, idle, qp, cp, t0, t1; dt) -> (; angle, kept)
+    play(k, dev, idle, qp, cp, t0, t1; dt, stands = 0) -> (; angle, kept)
 
 The four states |00>, |other>, |moving> and |11> (`four`) from `t0` to `t1` under the pulses
 `qp` and `cp` as they arrive: the phase each picks up against its idle frame, and how much of it is there again.
+`stands`: volts by which the moving member's line is off all the time.
 """
-function play(k, dev, idle, qp, cp, t0, t1; dt = 0.5)
+function play(k, dev, idle, qp, cp, t0, t1; dt = 0.5, stands = 0.0)
     n = max(ceil(Int, (t1 - t0) / dt), 1)
     h = (t1 - t0) / n
     mid = [t0 + (i - 0.5) * h for i in 1:n]
-    q, c = arrives(k.mline, qp, mid), arrives(k.cline_, cp, mid)
+    q, c = arrives(k.mline, qp, mid) .+ stands, arrives(k.cline_, cp, mid)
     col = four(k, idle)
     psi = idle.V[:, col]
     seen = Dict{Tuple{Float64,Float64},Matrix{ComplexF64}}()         # flat stretches and equal edges come again
@@ -104,7 +105,7 @@ gate_numbers(phi, kept) = (phase = turn(phi[4] - phi[3] - phi[2] + phi[1]), kept
                            own_other = turn(phi[2] - phi[1]), kept_moving = kept[3], kept_other = kept[2])
 
 """The four states through one gate and nothing before it."""
-one_gate(k, dev, idle, q, c; dt = 0.5) = play(k, dev, idle, gate_pulses(k, q), coupler_pulses(k, c), opens(k), closes(k); dt)
+one_gate(k, dev, idle, q, c; dt = 0.5, stands = 0.0) = play(k, dev, idle, gate_pulses(k, q), coupler_pulses(k, c), opens(k), closes(k); dt, stands)
 
 """
     after(k, dev, idle, q, c, gap; kind = "cz", before = 1, dt) -> (; own_moving, own_other, phase, loss, flux)
@@ -116,15 +117,16 @@ nothing. `kind`: "cz" (the gate itself, counter pulse included), "qubit" or "cou
 Phases are modulo 2 pi: a change beyond pi comes back with the wrong sign.
 
 `before` of them, `gap` ns apart, stand in front. The states are followed from the start of the last one, in the
-flux that the earlier ones left, so a train may be long. `flux` is the flux on the moving member's line where the
+flux that the earlier ones left, so a train may be long; `watch` ns before the gate is enough when the last one has long
+ended. `flux` is the flux on the moving member's line where the
 gate starts, as a share of its pulse.
 """
-function after(k, dev, idle, q, c, gap; kind = "cz", before = 1, dt = 0.5, alone = one_gate(k, dev, idle, q, c; dt))
+function after(k, dev, idle, q, c, gap; kind = "cz", before = 1, dt = 0.5, alone = one_gate(k, dev, idle, q, c; dt), watch = whole(k) + gap)
     period = whole(k) + gap
     train(f, x) = reduce(vcat, (f(k, x; start = -i * period) for i in before:-1:1); init = Pulse1[])
     q1, c1 = kind == "coupler" ? Pulse1[] : train(gate_pulses, q), kind == "qubit" ? Pulse1[] : train(coupler_pulses, c)
     q2, c2 = gate_pulses(k, q), coupler_pulses(k, c)
-    t0, stop = opens(k) - period, closes(k)
+    t0, stop = opens(k) - watch, closes(k)
     with, without = play(k, dev, idle, [q1; q2], [c1; c2], t0, stop; dt), play(k, dev, idle, q1, c1, t0, stop; dt)
     d = with.angle .- without.angle .- alone.angle
     d = d .- d[1]
