@@ -1,0 +1,47 @@
+# Reading q1 in the middle of a circuit while q2 and q3 wait: how much their phase turns and flips, and which step at the
+# ends of the pulse avoids it.
+[twin]
+path    = "../../../devices/feedline_3q3r"
+version = "design"
+
+[model]                   # every qubit is modelled with its own resonator only
+q1 = "Charge(12, 5)"
+q2 = "Charge(12, 5)"
+q3 = "Charge(12, 5)"
+r1 = "Fock(4)"
+r2 = "Fock(4)"
+r3 = "Fock(4)"
+
+[read]
+qubit     = "q1"
+resonator = "r1"
+photons   = 50            # steady, in r1 with q1 in 0; or dbm at the instrument, with a calibration below
+# freq    = 6.1043        # optional: the tone, GHz; halfway between the two states when left out
+
+[neighbours]              # the other qubits on the feedline, and their resonators
+q2 = "r2"
+q3 = "r3"
+
+[pulse]                   # SCQO's readout knobs, in ns
+length = 280
+edge   = 1                # of the instrument: how fast a "square" pulse really rises
+# ringup = 16             # the first 16 ns at ringup_ratio times the plateau; ringdown, ringdown_ratio for the last
+# ringup_ratio = 0.5
+
+[wait]
+after = 300               # until the next gate, ns
+x180  = [140, 430]        # optional: when the neighbours get an x180, to echo the phase away
+
+[scan]                    # optional: a lower step at both ends of the pulse
+steps  = [0, 2, 4, 6, 8, 10, 12, 14, 16]
+ratios = [0.4, 0.5, 0.6]
+
+# Measured values in place of the twin's, for any resonator above:
+[field.r2]
+f_r         = 6.1956      # with the qubit in 0
+chi         = 1.0e-3      # (f_r with the qubit in 0 - f_r with it in 1) / 2
+filter      = { freq = 6.18, kappa = 0.024, j = 0.008 }        # its own Purcell filter; without one: kappa = 0.004
+calibration = { photons = 80, dbm = -33.0, tone = 6.1946 }     # photons that a tone of this power puts into it, qubit in 0
+
+[field.r1]                # with both calibrations the study knows how much stronger the wave arrives at r2 than at r1
+calibration = { photons = 100, dbm = -30.0, tone = 6.1043 }

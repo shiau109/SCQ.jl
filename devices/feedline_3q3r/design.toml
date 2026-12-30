@@ -1,0 +1,56 @@
+# Three transmons, each with its own readout resonator, all resonators on one feedline. For the readout_neighbours study.
+# Invented values.
+
+[chip]
+name = "feedline_3q3r"
+
+[elements.q1]
+type = "transmon"
+Ec   = 0.18
+Ej   = 16.0
+ng   = 0.0
+
+[elements.q2]
+type = "transmon"
+Ec   = 0.18
+Ej   = 17.0
+ng   = 0.0
+
+[elements.q3]
+type = "transmon"
+Ec   = 0.18
+Ej   = 15.0
+ng   = 0.0
+
+[elements.r1]
+type      = "resonator"
+f         = 6.10
+kappa_int = 0.0
+kappa_ext = { value = 3.0, unit = "MHz" }
+
+[elements.r2]
+type      = "resonator"
+f         = 6.19
+kappa_int = 0.0
+kappa_ext = { value = 4.0, unit = "MHz" }
+
+[elements.r3]
+type      = "resonator"
+f         = 6.32
+kappa_int = 0.0
+kappa_ext = { value = 3.0, unit = "MHz" }
+
+[couplings.q1_r1]
+type    = "capacitive"
+between = ["q1", "r1"]
+g       = 0.075
+
+[couplings.q2_r2]
+type    = "capacitive"
+between = ["q2", "r2"]
+g       = 0.075
+
+[couplings.q3_r3]
+type    = "capacitive"
+between = ["q3", "r3"]
+g       = 0.075

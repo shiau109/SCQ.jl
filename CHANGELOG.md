@@ -2,6 +2,12 @@
 
 Versions follow `Project.toml`. While the major number is 0, a new minor number may change how things are used.
 
+## Unreleased
+
+- New study `readout_neighbours`: how much the phase of the other qubits turns and flips when one is read in the middle of a circuit,
+  and which step at the ends of the readout pulse avoids it.
+- The web page shows a study that was added after it was last built. An update of a folder in place could leave new studies out.
+
 ## 0.4.0 (2026-12-30)
 
 **Studies**
