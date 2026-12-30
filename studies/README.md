@@ -19,6 +19,7 @@ julia         studies/<study>/export.jl [<case-dir>]     # writes <case-dir>/out
 | `cz_gate` | where a flux-activated CZ sits, its uncertainty, the amplitudes to start tuning from, what late or slow flux lines do to it, and which causes make its error in random circuits | two tunable transmons, a tunable coupler, their flux lines |
 | `readout_pulse_shaping` | the resonator field under a shaped pulse, for the qubit in 0 and 1 | a transmon, a resonator with kappa, a drive line |
 | `floquet_hybridization` | quasienergies of a driven transmon and how strongly 0 and 1 hybridize | a transmon |
+| `trotter_chain` | what a chain source -> relay -> sink does when the relay is emptied into its resonator after every step: the slow decay, and what flows back | three transmons in a row (the middle one tunable), the middle one's resonator with kappa, T1 and Tphi |
 | `mist` | measurement-induced state transitions: populations of the Floquet modes during a readout | a transmon, a resonator with kappa, their coupling |
 
 To find Ec and Ej from a measured f01 and anharmonicity, no study is needed: `transmon_from(f01, alpha)`.

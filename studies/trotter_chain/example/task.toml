@@ -1,0 +1,36 @@
+# r = (theta_first / theta_second)^2 = 3, the angle ratio at which the slow mode of the ideal chain is empty.
+[twin]
+path    = "../../../devices/chain_3q1r"
+version = "design"
+
+[model]
+q1 = "TwoLevel()"
+q3 = "Duffing(3)"
+q5 = "TwoLevel()"
+r3 = "Fock(2)"
+
+[chain]
+source    = "q1"
+relay     = "q3"
+sink      = "q5"
+resonator = "r3"
+first     = "q1_q3"        # the coupling of the first swap; on during that swap only
+second    = "q3_q5"
+
+[swap]
+theta_first  = 0.52        # rad
+theta_second = 0.30
+width        = 40.0        # ns
+gap          = 20.0        # ns, after each swap
+
+[reset]
+flux_amp = 0.23            # Phi0, about the idle flux
+freq     = 0.36257         # GHz; the relay is emptiest here
+width    = 132.0           # ns
+
+[step]
+extra = 20.0               # ns that belong to a step and to no pulse
+
+[run]
+steps  = 50
+window = [23, 50]          # steps over which w_s is read

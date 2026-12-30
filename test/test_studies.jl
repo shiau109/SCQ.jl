@@ -4,7 +4,7 @@ using HDF5, LinearAlgebra
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points", "trotter_chain")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -85,6 +85,47 @@ using HDF5, LinearAlgebra
         @test real(sum(diag(rho))) ≈ 1 atol = 1e-6
         bad = copy_case("transfer", "example_gates", "dissipation = true" => "disipation = true")
         @test occursin("disipation", errmsg(() -> Transfer.run_case(bad)))
+    end
+    @testset "trotter_chain" begin
+        C = TrotterChain
+        # one short step against the master equation of SCQ.Dynamics: the same pulses, one after another
+        dir = copy_case("trotter_chain", "example", "Duffing(3)" => "TwoLevel()", "width        = 40.0 " => "width        = 12.0 ",
+            "gap          = 20.0" => "gap          = 4.0", "width    = 132.0" => "width    = 24.0", "extra = 20.0" => "extra = 6.0")
+        k = C.read_case(dir)
+        k.run["slice"] = 0.5
+        dev, fluxes, got = C.set_swaps(k, k.c.device, (0.52, 0.30))
+        @test got ≈ [0.52, 0.30] rtol = 1e-4
+        sys = assemble(dev, k.c.op, k.c.spec; dissipation = true)
+        S = C.rest_map(k, dev, sys, 6.0) * C.reset_map(k, dev, sys, k.rs["freq"], k.rs["flux_amp"]) * C.swaps_map(k, dev, fluxes, sys)
+        s = Schedule()
+        for (g, phi, t) in zip(k.gates, fluxes, (0.0, 16.0))
+            gate!(step!(s, :q3, t, t + 12.0, phi), g, t, t + 12.0)
+        end
+        modulate!(s, :q3, t -> 32 <= t < 56 ? k.rs["flux_amp"] * sin(2pi * k.rs["freq"] * (t - 32)) : 0.0)
+        gate!(s, :q3_r3, 0.0, 62.0)                             # only so that the solver stops at the end
+        m = time_model(dev, k.c.op, k.c.spec, s, 0:0.5:62; dissipation = true)
+        append!(m.stops, [32.0, 56.0])
+        for levels in ((:q1 => 1, :q5 => 1), (:q5 => 1,))
+            slow = evolve(m, Dict{Symbol,Int}(levels...), 0:0.5:62; observables = number_operators(m.sys)).expect[:, end]
+            @test C.follow(sys, S, C.start(sys, levels), 1)[:, 2] ≈ slow atol = 2e-4
+        end
+
+        r = result(C.run_case(copy_case("trotter_chain", "example", "steps  = 50" => "steps  = 30", "[23, 50]" => "[20, 30]")))
+        @test r["left_relay"][1] < 0.01                         # the tone of the example empties the relay
+        # one way, the sink alone keeps cos^2 of its angle and what T1 leaves; an amplitude m left in the relay moves that by 2 m sin^2
+        @test r["sink_keep"][1] ≈ cos(0.30)^2 * exp(-0.272 / 25) atol = 2 * sqrt(r["left_relay"][1]) * sin(0.30)^2
+        @test abs(complex(r["loop_re"][1], r["loop_im"][1])) < 0.1
+        # a tone 0.4 MHz off leaves an amplitude in the relay, and the sink then feeds the source
+        off = result(C.run_case(copy_case("trotter_chain", "example", "steps  = 50" => "steps  = 30", "[23, 50]" => "[20, 30]", "0.36257" => "0.36217")))
+        @test off["left_relay"][1] > 0.03 && off["source_from_sink"][1] > 10 * r["source_from_sink"][1]
+        @test abs(complex(off["loop_re"][1], off["loop_im"][1])) ≈ sqrt(off["left_relay"][1]) rtol = 0.3
+
+        bad(a, b) = errmsg(() -> C.read_case(copy_case("trotter_chain", "example", a => b)))
+        @test occursin("is not a coupling between", bad("first     = \"q1_q3\"", "first     = \"q3_q5\""))
+        @test occursin("r3 is a", bad("relay     = \"q3\"", "relay     = \"r3\"")) || occursin("must differ", bad("relay     = \"q3\"", "relay     = \"r3\""))
+        @test occursin("parameter must be one of", bad("[run]", "[[sweep]]\nparameter = \"reset.width\"\nvalues = [1]\n\n[run]"))
+        @test occursin("window", bad("[23, 50]", "[23, 51]"))
+        @test occursin("at least 25", bad("steps  = 50", "steps  = 20"))
     end
     @testset "cz_gate" begin
         dir = copy_case("cz_gate", "example")
