@@ -17,6 +17,9 @@ studies/<study>/
                  task sections besides [anchor] that hold values measured on the device of the task
 ```
 
+The web page loads every `workflow.jl`: a package that one uses must stand in `web/Project.toml` too.
+`Pkg.test()` does not see it when it is missing; the tests of `web/` do.
+
 A study parses no device. It opens a twin, states a model and an operating point, and calls
 `assemble`, `predict`, `evolve` and the other functions of the package.
 

@@ -25,8 +25,9 @@ Versions follow `Project.toml`. While the major number is 0, a new minor number 
 
 **After updating**
 
-- The packages it needs are the same as for 0.3.0. Twins, cases and results from 0.3.0 are read as before.
-- Restart the web page; the new studies are then listed.
+- Run `julia --project=web -e "using Pkg; Pkg.instantiate()"` again before you start the web page. Nothing new is downloaded, but
+  the page now also names `SparseArrays`, which `trotter_chain` uses.
+- Twins, cases and results from 0.3.0 are read as before.
 
 ## 0.3.0 (2026-12-28)
 
