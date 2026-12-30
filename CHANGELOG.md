@@ -2,21 +2,32 @@
 
 Versions follow `Project.toml`. While the major number is 0, a new minor number may change how things are used.
 
-## Unreleased
+## 0.4.0 (2026-12-30)
 
-- `cz_gate` takes the flux lines as they are (`[lines]`: delay and tails): how well the delay must be right, how a gate changes
-  after another one (`[after]`), and which pulse of the opposite sign behind the gate takes that away (`[scan]`, `[counter]`).
-  `[gate] coupler_edge` gives the coupler an edge of its own. A task without these sections gives the numbers it gave before.
-- `studies/cz_gate/lines_from_run.jl` turns a cryoscope run of SCQO into the `tails` of `[lines]`, behind the filter you name.
-- `cz_gate` says what a benchmark of the gate should read (`[circuits]`): the error per Clifford in random circuits from T1, T2,
-  slow noise, the memory of the flux lines, lost |11> and the single-qubit pulses, what removing each would save, and the
-  virtual Zs that circuits want. `[scan]` then ranks counter pulses by that error, their time counted.
+**Studies**
+
 - New study `idle_points`: where the qubits and couplers of a chip should idle, from the frequencies, the drive crosstalk, the ZZ
   and the CZs to be made.
 - New study `trotter_chain`: a chain source -> relay -> sink whose relay is emptied into its resonator after every step. What the
   reset leaves, and what then flows back into the source, follow from the tone, the resonator and the timing.
+- `cz_gate` takes the flux lines as they are (`[lines]`: delay and tails): how well the delay must be right, how a gate changes
+  after another one (`[after]`), and which pulse of the opposite sign behind the gate takes that away (`[scan]`, `[counter]`).
+  `[gate] coupler_edge` gives the coupler an edge of its own. A task without these sections gives the numbers it gave before.
+- `cz_gate` says what a benchmark of the gate should read (`[circuits]`): the error per Clifford in random circuits from T1, T2,
+  slow noise, the memory of the flux lines, lost |11> and the single-qubit pulses, what removing each would save, and the
+  virtual Zs that circuits want. `[scan]` then ranks counter pulses by that error, their time counted.
+- `studies/cz_gate/lines_from_run.jl` turns a cryoscope run of SCQO into the `tails` of `[lines]`, behind the filter you name.
+
+**Package**
+
 - `open_case(dir; together = false)`: `[anchor]` moves every element in a model of its own, for a study that never models a whole
   chip at once.
+
+**After updating**
+
+- Run `julia --project=web -e "using Pkg; Pkg.instantiate()"` again before you start the web page. Nothing new is downloaded, but
+  the page now also names `SparseArrays`, which `trotter_chain` uses.
+- Twins, cases and results from 0.3.0 are read as before.
 
 ## 0.3.0 (2026-12-28)
 
