@@ -1,0 +1,5 @@
+module   = "ReadoutLimit"
+title    = "Readout power limit"
+question = "How many photons a readout may use before it throws the qubit into higher levels, at every offset charge"
+needs    = "a transmon, a resonator with kappa, their coupling"
+measured = ["field", "drive"]

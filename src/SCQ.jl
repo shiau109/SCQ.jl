@@ -12,6 +12,7 @@ answers every question; see docs/design/digital_twin.md.
                                              +-> Dynamics
     Fields, Floquet                 solvers that take numbers and matrices
     Store, Cases                    results on disk; the task file of a study
+    Readout                         a readout resonator, its filter and its pulses, as a task gives them
 
 Frequencies are cyclic GHz and times ns everywhere outside the Hamiltonians.
 """
@@ -33,5 +34,6 @@ include("Floquet.jl");     @reexport using .Floquet
 include("Dynamics.jl");    @reexport using .Dynamics
 include("Store.jl");       @reexport using .Store
 include("Cases.jl");       @reexport using .Cases
+include("Readout.jl")      # names as short as `Shape` stay behind `using SCQ.Readout: ...`
 
 end # module SCQ

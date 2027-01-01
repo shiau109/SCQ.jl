@@ -5,50 +5,9 @@
 module ReadoutNeighbours
 
 using SCQ, LinearAlgebra
+using SCQ.Readout: Resonator, Shape, SHAPE_KEYS, motion, resonance, behind_filter, height, wave, resonator_of, read_shape
 
 include("field.jl")
-
-"""
-A resonator as the twin gives it, or as `[field.<resonator>]` says it was measured: `(resonator, f_r, chi, gain)`. `gain`: the power of
-the wave that arrives (photons per ns) for each mW at the instrument, from `calibration`; `nothing` without one.
-"""
-function resonator_of(c, q, r)
-    fields = get(c.task, "field", Dict{String,Any}())
-    x = check_keys(get(fields, string(r), Dict{String,Any}()), "[field.$r]"; optional = ("f_r", "chi", "kappa", "filter", "calibration"))
-    all(v -> v[2] isa Real && !(v[2] isa Bool), filter(v -> !(v[1] in ("filter", "calibration")), collect(x))) || throw(ArgumentError("[field.$r]: f_r, chi and kappa are numbers in GHz"))
-    pair = ModelSpec(q => c.spec.reps[q], r => c.spec.reps[r])
-    ask(obs, targets) = predict(c.device, obs, targets, c.op, pair)
-    f0 = haskey(x, "f_r") ? Float64(x["f_r"]) : ask(:f_r, [r])
-    chi = haskey(x, "chi") ? Float64(x["chi"]) : ask(:chi, [q, r])
-    f1 = f0 - 2chi
-    if haskey(x, "filter")
-        haskey(x, "kappa") && throw(ArgumentError("[field.$r]: give kappa or filter: behind a filter the line width follows from it"))
-        p = check_keys(x["filter"], "[field.$r] filter"; required = ("freq", "kappa", "j"))
-        all(v -> v isa Real && v > 0, values(p)) || throw(ArgumentError("[field.$r] filter: freq, kappa and j must be positive"))
-        filter_ = (freq = Float64(p["freq"]), kappa = Float64(p["kappa"]), j = Float64(p["j"]))
-        bare0, bare1 = behind_filter(f0, filter_), behind_filter(f1, filter_)
-        out = Resonator(bare0, bare1, resonance(bare0, filter_)[2], 0.0, filter_)
-    elseif haskey(x, "kappa")
-        out = Resonator(f0, f1, Float64(x["kappa"]), 0.0, nothing)
-    else
-        lost = nominal(c.device, r, :kappa_int)
-        out = Resonator(f0, f1, lost + nominal(c.device, r, :kappa_ext), lost, nothing)
-    end
-    haskey(x, "calibration") || return out, f0, chi, nothing
-    k = check_keys(x["calibration"], "[field.$r] calibration"; required = ("photons", "dbm", "tone"))
-    all(v -> v isa Real, values(k)) && k["photons"] > 0 || throw(ArgumentError("[field.$r] calibration: photons (positive), dbm and tone are numbers"))
-    return out, f0, chi, wave(out, Float64(k["tone"]), Float64(k["photons"]))^2 / 10^(k["dbm"] / 10)
-end
-
-const SHAPE_KEYS = ("length", "edge", "ringup", "ringup_ratio", "ringdown", "ringdown_ratio")
-
-function read_shape(x)
-    check_keys(x, "[pulse]"; required = ("length",), optional = SHAPE_KEYS[2:end])
-    p = Shape(; (Symbol(k) => Float64(v) for (k, v) in x)...)
-    p.length > 0 && min(p.edge, p.ringup, p.ringdown) >= 0 || throw(ArgumentError("[pulse] times must not be negative, and length must be positive"))
-    p.ringup + p.ringdown + 2p.edge <= p.length || throw(ArgumentError("[pulse] ringup, ringdown and two edges do not fit in $(p.length) ns"))
-    return p
-end
 
 function read_case(dir)
     c = open_case(dir; sections = ("read", "neighbours", "pulse", "wait", "field", "scan"), together = false)
