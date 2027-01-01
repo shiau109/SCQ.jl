@@ -1,0 +1,39 @@
+# How many photons the readout of q1 may use: every power on the axis, at offset charges over half a period.
+[twin]
+path    = "../../../devices/feedline_3q3r"
+version = "design"
+
+[model]
+q1 = "Charge(16, 12)"     # Charge only: the offset charge decides. More levels when the report warns
+r1 = "Fock(4)"
+
+[read]
+qubit     = "q1"
+resonator = "r1"
+# freq    = 6.1043        # optional: the tone, GHz; halfway between the two states when left out
+
+[pulse]                   # SCQO's readout knobs, in ns
+length = 240
+edge   = 1
+# ringup = 20             # an overshoot fills faster, and its peak counts for the limit
+# ringup_ratio = 2.5
+
+[power]
+photons = { min = 20, max = 220, length = 21 }      # steady, with the qubit in 0
+
+[charge]                  # optional; the pattern repeats beyond 0.5
+ng = { min = 0.0, max = 0.5, length = 11 }
+
+[limit]
+lost = 0.01               # optional: the share of shots that the readout may move
+
+[drive]                   # optional
+amp_step = 0.01           # GHz: grid of the drive amplitudes
+# stark  = { photons = 60, shift = 0.080 }   # measured: the 0-1 line moves by 80 MHz at 60 photons. In place of the twin's coupling
+
+# Measured values in place of the twin's:
+[field.r1]
+calibration = { photons = 60, dbm = -30.0, tone = 6.1043 }     # photons that a tone of this power puts into it: the limit in dBm as well
+# f_r    = 6.1052          # with the qubit in 0
+# chi    = 0.9e-3          # (f_r with the qubit in 0 - f_r with it in 1) / 2
+# filter = { freq = 6.09, kappa = 0.024, j = 0.008 }           # its own Purcell filter; without one: kappa = 0.003

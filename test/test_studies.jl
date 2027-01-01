@@ -1,11 +1,11 @@
 using HDF5, LinearAlgebra
-using QuantumToolbox: tensor, destroy, qeye, basis, projection, mesolve, QobjEvo
+using QuantumToolbox: tensor, destroy, qeye, basis, projection, mesolve, sesolve, Qobj, QobjEvo
 
 # Every study runs on a small version of its bundled example, in a temporary directory, through the
 # same entry its run.jl uses. The numbers checked are ones a wrong unit or a wrong frame would break.
 @testset "studies" begin
     ROOT = joinpath(@__DIR__, "..")
-    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points", "trotter_chain", "readout_neighbours")
+    for s in ("transmon_spectrum", "qr_coupling", "qq_coupling", "transfer", "readout_pulse_shaping", "floquet_hybridization", "mist", "cz_gate", "bias_sweep", "idle_points", "trotter_chain", "readout_neighbours", "readout_limit")
         include(joinpath(ROOT, "studies", s, "workflow.jl"))
     end
     "A copy of a bundled case, with its device path made absolute and text replaced."
@@ -492,6 +492,55 @@ using QuantumToolbox: tensor, destroy, qeye, basis, projection, mesolve, QobjEvo
         @test occursin("do not fit", bad("length = 280" => "length = 1"))
         both_ = copy_case("readout_neighbours", "example", "chi         = 1.0e-3" => "kappa = 0.004\nchi = 1.0e-3")
         @test occursin("kappa or filter", errmsg(() -> N.run_case(both_)))
+    end
+    @testset "readout_limit" begin
+        L = ReadoutLimit
+        dir = copy_case("readout_limit", "example")
+        k = L.read_case(dir)
+        f, own = 6.10428, L.resonator_of(k.c, :q1, :r1)[1]
+        # the field of a square pulse is the closed one of SCQ.Fields
+        a = L.filling(own, 1, f, 1.0, L.Shape(length = 200.0, edge = 0.0); stop = 300.0, dt = 0.5)
+        b = pulsed_field(own.f1 - f, own.kappa, 1.0, Pulse(:square; Du = 200.0))[1]
+        @test abs.(a[[100, 400, 550]]) ./ abs(a[400]) ≈ abs.(b.([50.0, 200.0, 275.0])) ./ abs(b(200.0)) rtol = 1e-6
+
+        # the qubit after a pulse against the Schrodinger equation in the lab frame, where the readout throws it out of 1
+        sys = L.qubit_at(k, 0.4)
+        X, n = sys.locals[:q1].Q, 100.0
+        A = 0.15 .* abs.(L.filling(own, 1, f, L.wave(own, f, n), L.Shape(length = 100.0); stop = 160.0, dt = 1 / f))
+        P = L.played(L.propagators(sys, X, f, maximum(A), 0.01), 0.01, A, 1)
+        N = length(A)
+        H = QobjEvo((Qobj(sys.H0), (Qobj(ComplexF64.(X)), (p, t) -> 2pi * A[clamp(floor(Int, t * f) + 1, 1, N)] * cos(2pi * f * t))))
+        psi = zeros(ComplexF64, size(X, 1))
+        psi[2] = 1
+        r = sesolve(H, Qobj(psi), [0, N / f]; progress_bar = Val(false), maxiters = 10^8, reltol = 1e-9, abstol = 1e-11, tstops = collect(1:N-1) ./ f).states[end].data
+        @test P ≈ abs2.(r) atol = 1e-4
+        @test sum(P) ≈ 1 && 0.01 < 1 - P[2]
+
+        # a weak drive: the Stark shift of second-order perturbation theory
+        E = sys.locals[:q1].E
+        moved(i, a) = sum(abs2(X[i, j]) * (a / 2)^2 * (1 / (E[i] - E[j] - f) + 1 / (E[i] - E[j] + f)) for j in eachindex(E) if j != i)
+        @test L.amplitude_of_shift(sys, X, f, abs(moved(2, 0.1) - moved(1, 0.1)); step = 0.01, top = 0.3) ≈ 0.1 rtol = 0.02
+        @test occursin("no drive", errmsg(() -> L.amplitude_of_shift(sys, X, f, 0.5; step = 0.05, top = 0.2)))
+
+        @test L.safe_up_to([1.0, 2.0, 3.0], [0.0, 0.02, 0.0], 0.01) == (1.0, 1)           # a safe power above a bad one does not count
+        @test L.safe_up_to([1.0, 2.0], [0.02, 0.0], 0.01) == (0.0, 0) && L.safe_up_to([1.0, 2.0], [0.0, 0.01], 0.01) == (2.0, 2)
+
+        few = "photons = { min = 20, max = 220, length = 21 }" => "photons = [40, 80, 120, 160]"
+        charge = "ng = { min = 0.0, max = 0.5, length = 11 }" => "ng = [0.4, -0.4, 0.6, 0.1]"
+        r = result(L.run_case(copy_case("readout_limit", "example", few, charge, "# freq    = 6.1043" => "freq = 6.1043")))
+        @test r["lost"][:, 1, :] ≈ r["lost"][:, 2, :] atol = 1e-3                                 # ng and -ng, and one period on
+        @test r["lost"][:, 1, :] ≈ r["lost"][:, 3, :] atol = 1e-3
+        @test r["limit"][1] == 160 && r["limit"][2] <= r["limit_average"][2] < 160 && r["first_to_1"] > 1
+        @test all(r["average"] .<= r["worst"] .+ 1e-12) && dropdims(sum(r["population"]; dims = 1); dims = 1) ≈ ones(4, 4, 2)
+        @test r["limit_dbm"][2] ≈ -30 + 10log10(r["limit_average"][2] / 60) atol = 1e-6
+        # twice the shift at the same photons is a stronger drive
+        weak, strong = (result(L.run_case(copy_case("readout_limit", "example", few, charge, "# stark  = { photons = 60, shift = 0.080 }" => "stark = { photons = 60, shift = $x }")))["drive"] for x in (0.04, 0.08))
+        @test 1.3 < strong / weak < 1.6
+        bad(p...) = errmsg(() -> L.read_case(copy_case("readout_limit", "example", p...)))
+        @test occursin("must be Charge", bad("q1 = \"Charge(16, 12)\"" => "q1 = \"Duffing(5)\""))
+        @test occursin("rising", bad(few[1] => "photons = [40, 20]"))
+        @test occursin("this study reads r1 only", bad("[field.r1]" => "[field.r2]"))
+        @test occursin("missing shift", bad("# stark  = { photons = 60, shift = 0.080 }" => "stark = { photons = 60 }"))
     end
     @testset "floquet_hybridization" begin
         dir = copy_case("floquet_hybridization", "example", "amp_step  = 0.04" => "amp_step = 0.12")

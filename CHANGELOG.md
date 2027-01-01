@@ -6,6 +6,9 @@ Versions follow `Project.toml`. While the major number is 0, a new minor number 
 
 - New study `readout_neighbours`: how much the phase of the other qubits turns and flips when one is read in the middle of a circuit,
   and which step at the ends of the readout pulse avoids it.
+- New study `readout_limit`: how many photons a readout may use before it throws the qubit into higher levels, for a given pulse and at
+  every offset charge.
+- `SCQ.Readout`: a readout resonator with its Purcell filter, and SCQO's readout pulse, for every study that needs them.
 - The web page shows a study that was added after it was last built. An update of a folder in place could leave new studies out.
 
 ## 0.4.0 (2026-12-30)

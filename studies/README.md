@@ -19,6 +19,7 @@ julia         studies/<study>/export.jl [<case-dir>]     # writes <case-dir>/out
 | `cz_gate` | where a flux-activated CZ sits, its uncertainty, the amplitudes to start tuning from, what late or slow flux lines do to it, and which causes make its error in random circuits | two tunable transmons, a tunable coupler, their flux lines |
 | `readout_pulse_shaping` | the resonator field under a shaped pulse, for the qubit in 0 and 1 | a transmon, a resonator with kappa, a drive line |
 | `readout_neighbours` | what reading one qubit does to the phase of the others on its feedline, and which pulse edges avoid it | two or more transmons, each with a resonator with kappa |
+| `readout_limit` | how many photons a readout may use before it throws the qubit into higher levels, at every offset charge | a transmon, a resonator with kappa, their coupling |
 | `floquet_hybridization` | quasienergies of a driven transmon and how strongly 0 and 1 hybridize | a transmon |
 | `trotter_chain` | what a chain source -> relay -> sink does when the relay is emptied into its resonator after every step: the slow decay, and what flows back | three transmons in a row (the middle one tunable), the middle one's resonator with kappa, T1 and Tphi |
 | `mist` | measurement-induced state transitions: populations of the Floquet modes during a readout | a transmon, a resonator with kappa, their coupling |
